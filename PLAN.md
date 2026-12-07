@@ -292,8 +292,8 @@ of them before the affected task starts.
   (complete `sites` including `flapping`, all CHECK constraints and indexes) and `-- +goose Down` dropping them in
   reverse order. `embed.go` is `package migrations` with `//go:embed *.sql` exposing `var FS embed.FS`.
 - **Definition of done:**
-  - [ ] Unit test: `FS` contains `00001_sites_checks.sql` with both Up and Down sections.
-  - [ ] SQL reviewed against §6.1–6.2 (all constraints present; real application is tested in T-12).
+  - [x] Unit test: `FS` contains `00001_sites_checks.sql` with both Up and Down sections.
+  - [x] SQL reviewed against §6.1–6.2 (all constraints present; real application is tested in T-12).
 - **Verification:** `go test -race ./migrations/...`
 - **Commit message:** `feat(migrations): add sites and checks schema`
 
