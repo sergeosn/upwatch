@@ -11,7 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
+	"github.com/sergeosn/upwatch/internal/clock"
 	"github.com/sergeosn/upwatch/internal/domain"
+	"github.com/sergeosn/upwatch/internal/metrics"
 	"github.com/sergeosn/upwatch/internal/notify"
 	"github.com/sergeosn/upwatch/internal/scheduler"
 )
@@ -555,4 +559,223 @@ func TestProcessorRenderError(t *testing.T) {
 			t.Errorf("unexpected INFO line after a failed render: %v", l)
 		}
 	}
+}
+
+// newMetricsProcessor returns a processor wired to a fresh metrics registry,
+// with its clock fixed at now.
+func newMetricsProcessor(t *testing.T, store ResultStore, render RenderFunc, now time.Time) (*Processor, *metrics.Metrics) {
+	t.Helper()
+	m := metrics.New(metrics.BuildInfo{})
+	p, err := NewProcessor(ProcessorConfig{
+		Store:  store,
+		Policy: Policy{FailureThreshold: 3, RecoveryThreshold: 2},
+		Render: render,
+		Clock:  clock.NewFake(now),
+		Metrics: Metrics{
+			Checks:               m.ChecksTotal,
+			CheckDuration:        m.CheckDuration,
+			Attempts:             m.CheckAttemptsTotal,
+			Transitions:          m.StateTransitionsTotal,
+			NotificationsCreated: m.NotificationsCreated,
+			StoreErrors:          m.ResultStoreErrorsTotal,
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewProcessor: %v", err)
+	}
+	return p, m
+}
+
+// durationSamples returns the sample count and sum of
+// upwatch_check_duration_seconds{result}.
+func durationSamples(t *testing.T, m *metrics.Metrics, result string) (uint64, float64) {
+	t.Helper()
+	mfs, err := m.Registry().Gather()
+	if err != nil {
+		t.Fatalf("Gather: %v", err)
+	}
+	for _, mf := range mfs {
+		if mf.GetName() != "upwatch_check_duration_seconds" {
+			continue
+		}
+		for _, s := range mf.GetMetric() {
+			if s.GetLabel()[0].GetValue() == result {
+				return s.GetHistogram().GetSampleCount(), s.GetHistogram().GetSampleSum()
+			}
+		}
+	}
+	t.Fatalf("no check_duration_seconds{result=%q} series", result)
+	return 0, 0
+}
+
+// counterTotal sums every series of a counter family.
+func counterTotal(t *testing.T, m *metrics.Metrics, name string) float64 {
+	t.Helper()
+	mfs, err := m.Registry().Gather()
+	if err != nil {
+		t.Fatalf("Gather: %v", err)
+	}
+	var sum float64
+	for _, mf := range mfs {
+		if mf.GetName() == name {
+			for _, s := range mf.GetMetric() {
+				sum += s.GetCounter().GetValue()
+			}
+		}
+	}
+	return sum
+}
+
+func TestProcessorMetricsAfterCommit(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	streak := now.Add(-time.Minute)
+
+	t.Run("failure with transition to down", func(t *testing.T) {
+		t.Parallel()
+		site := domain.Site{ID: 7, Enabled: true, Status: domain.StatusUp, ConsecutiveFailures: 2, StreakStartedAt: &streak}
+		p, m := newMetricsProcessor(t, &fakeStore{site: &site}, (&fakeRenderer{}).render, now)
+
+		r := domain.CheckResult{
+			SiteID: 7, CheckedAt: now.Add(-2500 * time.Millisecond), ResponseTime: -1,
+			ErrorKind: domain.ErrorKindTimeout, Error: "timeout", Attempts: 2,
+		}
+		if err := p.Process(t.Context(), r); err != nil {
+			t.Fatalf("Process: %v", err)
+		}
+		checks := []struct {
+			name string
+			got  float64
+			want float64
+		}{
+			{"checks_total{failure,timeout}", testutil.ToFloat64(m.ChecksTotal.WithLabelValues("failure", "timeout")), 1},
+			{"checks_total (all)", counterTotal(t, m, "upwatch_checks_total"), 1},
+			{"check_attempts_total", testutil.ToFloat64(m.CheckAttemptsTotal), 2},
+			{"state_transitions_total{down}", testutil.ToFloat64(m.StateTransitionsTotal.WithLabelValues("down")), 1},
+			{"state_transitions_total (all)", counterTotal(t, m, "upwatch_state_transitions_total"), 1},
+			{"notifications_created_total{down}", testutil.ToFloat64(m.NotificationsCreated.WithLabelValues("down")), 1},
+			{"notifications_created_total (all)", counterTotal(t, m, "upwatch_notifications_created_total"), 1},
+			{"result_store_errors_total", testutil.ToFloat64(m.ResultStoreErrorsTotal), 0},
+		}
+		for _, c := range checks {
+			if c.got != c.want {
+				t.Errorf("%s = %v, want %v", c.name, c.got, c.want)
+			}
+		}
+		if n, sum := durationSamples(t, m, "failure"); n != 1 || sum != 2.5 {
+			t.Errorf("check_duration_seconds{failure} = %d samples, sum %v; want 1, 2.5", n, sum)
+		}
+		if n, _ := durationSamples(t, m, "success"); n != 0 {
+			t.Errorf("check_duration_seconds{success} = %d samples, want 0", n)
+		}
+	})
+
+	t.Run("success with transition to up", func(t *testing.T) {
+		t.Parallel()
+		site := domain.Site{ID: 7, Enabled: true, Status: domain.StatusDown, ConsecutiveSuccesses: 1, StreakStartedAt: &streak}
+		p, m := newMetricsProcessor(t, &fakeStore{site: &site}, (&fakeRenderer{}).render, now)
+
+		r := domain.CheckResult{SiteID: 7, CheckedAt: now.Add(-time.Second), Success: true, StatusCode: 200, Attempts: 1}
+		if err := p.Process(t.Context(), r); err != nil {
+			t.Fatalf("Process: %v", err)
+		}
+		if got := testutil.ToFloat64(m.ChecksTotal.WithLabelValues("success", "none")); got != 1 {
+			t.Errorf(`checks_total{success,none} = %v, want 1`, got)
+		}
+		if got := testutil.ToFloat64(m.StateTransitionsTotal.WithLabelValues("up")); got != 1 {
+			t.Errorf("state_transitions_total{up} = %v, want 1", got)
+		}
+		if got := testutil.ToFloat64(m.NotificationsCreated.WithLabelValues("up")); got != 1 {
+			t.Errorf("notifications_created_total{up} = %v, want 1", got)
+		}
+		if n, sum := durationSamples(t, m, "success"); n != 1 || sum != 1 {
+			t.Errorf("check_duration_seconds{success} = %d samples, sum %v; want 1, 1", n, sum)
+		}
+	})
+
+	t.Run("no transition, no notification", func(t *testing.T) {
+		t.Parallel()
+		// A down site's first success keeps it down.
+		site := domain.Site{ID: 7, Enabled: true, Status: domain.StatusDown, ConsecutiveFailures: 4, StreakStartedAt: &streak}
+		p, m := newMetricsProcessor(t, &fakeStore{site: &site}, (&fakeRenderer{}).render, now)
+
+		// CheckedAt after the clock's now: the duration is clamped to 0.
+		r := domain.CheckResult{SiteID: 7, CheckedAt: now.Add(time.Second), Success: true, StatusCode: 200, Attempts: 1}
+		if err := p.Process(t.Context(), r); err != nil {
+			t.Fatalf("Process: %v", err)
+		}
+		if got := counterTotal(t, m, "upwatch_checks_total"); got != 1 {
+			t.Errorf("checks_total = %v, want 1", got)
+		}
+		if got := counterTotal(t, m, "upwatch_state_transitions_total"); got != 0 {
+			t.Errorf("state_transitions_total = %v, want 0", got)
+		}
+		if got := counterTotal(t, m, "upwatch_notifications_created_total"); got != 0 {
+			t.Errorf("notifications_created_total = %v, want 0", got)
+		}
+		if n, sum := durationSamples(t, m, "success"); n != 1 || sum != 0 {
+			t.Errorf("check_duration_seconds{success} = %d samples, sum %v; want 1, 0", n, sum)
+		}
+	})
+}
+
+// Nothing is counted for a discarded result or a failed transaction, except
+// result_store_errors_total for the latter.
+func TestProcessorMetricsDiscardedAndFailed(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	streak := now.Add(-time.Minute)
+	upSite := domain.Site{ID: 7, Enabled: true, Status: domain.StatusUp, ConsecutiveFailures: 2, StreakStartedAt: &streak}
+	fail := domain.CheckResult{
+		SiteID: 7, CheckedAt: now, ResponseTime: -1, ErrorKind: domain.ErrorKindDNS, Error: "no such host", Attempts: 3,
+	}
+
+	tests := []struct {
+		name            string
+		store           *fakeStore
+		renderErr       error
+		wantStoreErrors float64
+	}{
+		{"discarded", &fakeStore{}, nil, 0},
+		{"store error", &fakeStore{err: errors.New("connection reset")}, nil, 1},
+		{"render error rolls back", &fakeStore{site: &upSite}, errors.New("template broke"), 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p, m := newMetricsProcessor(t, tt.store, (&fakeRenderer{err: tt.renderErr}).render, now)
+			_ = p.Process(t.Context(), fail)
+
+			if got := testutil.ToFloat64(m.ResultStoreErrorsTotal); got != tt.wantStoreErrors {
+				t.Errorf("result_store_errors_total = %v, want %v", got, tt.wantStoreErrors)
+			}
+			for _, name := range []string{
+				"upwatch_checks_total", "upwatch_check_attempts_total",
+				"upwatch_state_transitions_total", "upwatch_notifications_created_total",
+			} {
+				if got := counterTotal(t, m, name); got != 0 {
+					t.Errorf("%s = %v, want 0", name, got)
+				}
+			}
+			for _, result := range []string{"success", "failure"} {
+				if n, _ := durationSamples(t, m, result); n != 0 {
+					t.Errorf("check_duration_seconds{%s} = %d samples, want 0", result, n)
+				}
+			}
+		})
+	}
+}
+
+func TestProcessorMetricsZeroValueIsSafe(t *testing.T) {
+	t.Parallel()
+
+	m := Metrics{}.withDefaults()
+	m.Checks.WithLabelValues("success", "none").Inc()
+	m.CheckDuration.WithLabelValues("success").Observe(1)
+	m.Attempts.Inc()
+	m.Transitions.WithLabelValues("up").Inc()
+	m.NotificationsCreated.WithLabelValues("up").Inc()
+	m.StoreErrors.Inc()
 }

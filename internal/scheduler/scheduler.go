@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/sergeosn/upwatch/internal/clock"
 )
 
@@ -18,6 +20,28 @@ type workerPool interface {
 	Free() int
 	Submit(Job) bool
 	Close() []Job
+}
+
+// Metrics are the scheduler's metrics (SPEC §10). A nil field is replaced by
+// an unregistered collector, so the zero value records nothing visible.
+type Metrics struct {
+	Lag          prometheus.Observer // upwatch_scheduler_lag_seconds: claim time − DueAt
+	Claimed      prometheus.Counter  // upwatch_scheduler_claimed_total
+	SkippedTicks prometheus.Counter  // upwatch_scheduler_skipped_ticks_total
+}
+
+// withDefaults fills nil fields with unregistered collectors.
+func (m Metrics) withDefaults() Metrics {
+	if m.Lag == nil {
+		m.Lag = prometheus.NewHistogram(prometheus.HistogramOpts{Name: "scheduler_lag_seconds"})
+	}
+	if m.Claimed == nil {
+		m.Claimed = prometheus.NewCounter(prometheus.CounterOpts{Name: "scheduler_claimed_total"})
+	}
+	if m.SkippedTicks == nil {
+		m.SkippedTicks = prometheus.NewCounter(prometheus.CounterOpts{Name: "scheduler_skipped_ticks_total"})
+	}
+	return m
 }
 
 // Config configures a Scheduler.
@@ -33,6 +57,8 @@ type Config struct {
 	// ReleaseTimeout bounds releasing unstarted jobs on stop; 0 means
 	// DefaultReleaseTimeout.
 	ReleaseTimeout time.Duration
+	// Metrics receives the scheduler's metrics; the zero value records nothing.
+	Metrics Metrics
 }
 
 // Scheduler claims due sites every tick, up to the number of free workers,
@@ -44,6 +70,7 @@ type Scheduler struct {
 	clock          clock.Clock
 	logger         *slog.Logger
 	releaseTimeout time.Duration
+	metrics        Metrics
 }
 
 // New validates cfg and returns a Scheduler.
@@ -76,6 +103,7 @@ func New(cfg Config) (*Scheduler, error) {
 		clock:          clk,
 		logger:         logger,
 		releaseTimeout: rt,
+		metrics:        cfg.Metrics.withDefaults(),
 	}, nil
 }
 
@@ -126,6 +154,7 @@ func tickTime(start, now time.Time, tick time.Duration) time.Time {
 func (s *Scheduler) runTick(ctx context.Context, now time.Time) {
 	free := s.pool.Free()
 	if free <= 0 {
+		s.metrics.SkippedTicks.Inc()
 		s.logger.Debug("no free worker, tick skipped")
 		return
 	}
@@ -137,8 +166,10 @@ func (s *Scheduler) runTick(ctx context.Context, now time.Time) {
 		s.logger.Error("claiming due sites failed", "error", err)
 		return
 	}
+	s.metrics.Claimed.Add(float64(len(jobs)))
 	var rejected []Job
 	for _, j := range jobs {
+		s.metrics.Lag.Observe(max(j.ClaimedAt.Sub(j.DueAt), 0).Seconds())
 		if !s.pool.Submit(j) {
 			rejected = append(rejected, j)
 		}

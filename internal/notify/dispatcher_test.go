@@ -15,6 +15,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/sergeosn/upwatch/internal/clock"
 	"github.com/sergeosn/upwatch/internal/domain"
 )
@@ -26,6 +29,9 @@ type fakeOutbox struct {
 	rows  []domain.Notification // ordered by id
 	err   []error               // errors returned by the next calls, consumed in order
 	calls int
+	// commitErr, when set, is returned after fn ran, without applying its
+	// outcome (a failed commit).
+	commitErr error
 }
 
 func (o *fakeOutbox) WithNextPending(_ context.Context, fn func(domain.Notification) (Outcome, error)) (bool, error) {
@@ -47,6 +53,9 @@ func (o *fakeOutbox) WithNextPending(_ context.Context, fn func(domain.Notificat
 		out, err := fn(*n)
 		if err != nil {
 			return true, err
+		}
+		if o.commitErr != nil {
+			return false, o.commitErr
 		}
 		if out.Attempted {
 			n.Attempts++
@@ -648,4 +657,97 @@ func TestDispatcherDeliversAfterOutage(t *testing.T) {
 			})
 		})
 	}
+}
+
+// sendsTotal sums every series of a send counter vector.
+func sendsTotal(t *testing.T, v *prometheus.CounterVec) float64 {
+	t.Helper()
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(v)
+	mfs, err := reg.Gather()
+	if err != nil {
+		t.Fatalf("Gather: %v", err)
+	}
+	var sum float64
+	for _, mf := range mfs {
+		for _, m := range mf.GetMetric() {
+			sum += m.GetCounter().GetValue()
+		}
+	}
+	return sum
+}
+
+func newSendsVec() *prometheus.CounterVec {
+	return prometheus.NewCounterVec(prometheus.CounterOpts{Name: "notifications_send_total"}, []string{"kind", "outcome"})
+}
+
+// notifications_send_total counts committed delivery attempts by kind and
+// outcome; an expired notification is not a delivery attempt.
+func TestDispatcherSendMetrics(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now().UTC()
+		retried := newPending(1, now) // down: transient error, then sent
+		permanent := newPending(2, now)
+		permanent.Kind = domain.NotificationUp
+		expired := newPending(3, now.Add(-25*time.Hour))
+		expired.Kind = domain.NotificationFlappingStart
+		ob := &fakeOutbox{rows: []domain.Notification{retried, permanent, expired}}
+		nt := &fakeNotifier{fn: func(_ context.Context, text string, call int) error {
+			switch {
+			case text == "m1" && call == 1:
+				return errors.New("connection refused")
+			case text == "m2":
+				return &PermanentError{Status: 400, Description: "Bad Request"}
+			}
+			return nil
+		}}
+		sends := newSendsVec()
+		cfg := testConfig(ob, nt, nil)
+		cfg.Metrics = DispatcherMetrics{Sends: sends}
+		runFor(t, mustDispatcher(t, cfg), time.Minute)
+
+		want := map[[2]string]float64{
+			{"down", "retry"}: 1,
+			{"down", "sent"}:  1,
+			{"up", "failed"}:  1,
+		}
+		for k, v := range want {
+			if got := testutil.ToFloat64(sends.WithLabelValues(k[0], k[1])); got != v {
+				t.Errorf("notifications_send_total{kind=%s,outcome=%s} = %v, want %v", k[0], k[1], got, v)
+			}
+		}
+		if got := sendsTotal(t, sends); got != 3 {
+			t.Errorf("notifications_send_total (all) = %v, want 3", got)
+		}
+		if got := ob.snapshot()[2].State; got != domain.NotificationFailed {
+			t.Errorf("expired notification state = %q, want failed", got)
+		}
+	})
+}
+
+// A send whose outcome is not committed is not counted.
+func TestDispatcherSendMetricsFailedCommit(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now().UTC()
+		ob := &fakeOutbox{rows: []domain.Notification{newPending(1, now)}, commitErr: errors.New("commit failed")}
+		nt := &fakeNotifier{}
+		sends := newSendsVec()
+		cfg := testConfig(ob, nt, nil)
+		cfg.Metrics = DispatcherMetrics{Sends: sends}
+		runFor(t, mustDispatcher(t, cfg), time.Second/2)
+
+		if len(nt.calls()) == 0 {
+			t.Fatal("notifier was not called")
+		}
+		if got := sendsTotal(t, sends); got != 0 {
+			t.Errorf("notifications_send_total = %v, want 0 for an uncommitted outcome", got)
+		}
+	})
+}
+
+func TestDispatcherMetricsZeroValueIsSafe(t *testing.T) {
+	t.Parallel()
+	DispatcherMetrics{}.withDefaults().Sends.WithLabelValues("down", "sent").Inc()
 }

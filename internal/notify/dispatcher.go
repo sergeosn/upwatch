@@ -8,9 +8,30 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/sergeosn/upwatch/internal/clock"
 	"github.com/sergeosn/upwatch/internal/domain"
+	"github.com/sergeosn/upwatch/internal/metrics"
 )
+
+// DispatcherMetrics are the dispatcher's metrics (SPEC §10). A nil field is
+// replaced by an unregistered collector, so the zero value records nothing
+// visible.
+type DispatcherMetrics struct {
+	// Sends is upwatch_notifications_send_total{kind, outcome}: one per
+	// committed delivery attempt, outcome sent, retry or failed.
+	Sends *prometheus.CounterVec
+}
+
+// withDefaults fills nil fields with unregistered collectors.
+func (m DispatcherMetrics) withDefaults() DispatcherMetrics {
+	if m.Sends == nil {
+		m.Sends = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "notifications_send_total"},
+			[]string{"kind", "outcome"})
+	}
+	return m
+}
 
 // Outbox is the notification queue the dispatcher drains (SPEC §5.2);
 // *postgres.Store implements it.
@@ -59,6 +80,8 @@ type DispatcherConfig struct {
 	// Rand returns the backoff jitter source in [0, 1); nil means
 	// math/rand/v2.Float64.
 	Rand func() float64
+	// Metrics receives the dispatcher's metrics; the zero value records nothing.
+	Metrics DispatcherMetrics
 }
 
 // Dispatcher delivers pending notifications one at a time in strict id order
@@ -75,6 +98,7 @@ type Dispatcher struct {
 	clock       clock.Clock
 	logger      *slog.Logger
 	rnd         func() float64
+	metrics     DispatcherMetrics
 }
 
 // NewDispatcher validates cfg and returns a Dispatcher.
@@ -126,6 +150,7 @@ func NewDispatcher(cfg DispatcherConfig) (*Dispatcher, error) {
 		clock:       clk,
 		logger:      logger,
 		rnd:         rnd,
+		metrics:     cfg.Metrics.withDefaults(),
 	}, nil
 }
 
@@ -185,8 +210,27 @@ func (d *Dispatcher) step(ctx context.Context) bool {
 	if !ok || h == nil {
 		return false // nothing pending, head not due, or shutting down
 	}
+	d.observe(h)
 	d.logOutcome(h)
 	return true
+}
+
+// observe counts a committed delivery attempt. An outcome without a Send call
+// (age expiry) is not a delivery attempt and is not counted.
+func (d *Dispatcher) observe(h *handled) {
+	if !h.out.Attempted {
+		return
+	}
+	var outcome string
+	switch h.out.State {
+	case string(domain.NotificationSent):
+		outcome = metrics.OutcomeSent
+	case string(domain.NotificationPending):
+		outcome = metrics.OutcomeRetry
+	default:
+		outcome = metrics.OutcomeFailed
+	}
+	d.metrics.Sends.WithLabelValues(string(h.n.Kind), outcome).Inc()
 }
 
 // handle decides the outcome for n, sending it if it is due and not expired.

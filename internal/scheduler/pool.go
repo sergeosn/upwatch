@@ -7,7 +7,34 @@ import (
 	"log/slog"
 	"runtime/debug"
 	"sync"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
+
+// PoolMetrics are the worker pool's metrics (SPEC §10). A nil field is
+// replaced by an unregistered collector, so the zero value records nothing
+// visible.
+type PoolMetrics struct {
+	Busy  prometheus.Gauge // upwatch_workers_busy: workers running a check
+	Total prometheus.Gauge // upwatch_workers_total: WORKER_COUNT
+	// Panics counts recovered worker panics; wired to
+	// upwatch_result_store_errors_total, since the result is lost.
+	Panics prometheus.Counter
+}
+
+// withDefaults fills nil fields with unregistered collectors.
+func (m PoolMetrics) withDefaults() PoolMetrics {
+	if m.Busy == nil {
+		m.Busy = prometheus.NewGauge(prometheus.GaugeOpts{Name: "workers_busy"})
+	}
+	if m.Total == nil {
+		m.Total = prometheus.NewGauge(prometheus.GaugeOpts{Name: "workers_total"})
+	}
+	if m.Panics == nil {
+		m.Panics = prometheus.NewCounter(prometheus.CounterOpts{Name: "result_store_errors_total"})
+	}
+	return m
+}
 
 // PoolConfig configures a Pool.
 type PoolConfig struct {
@@ -17,6 +44,8 @@ type PoolConfig struct {
 	// Logger receives the pool's log lines; it should already carry
 	// component=worker (NFR-11). nil discards logs.
 	Logger *slog.Logger
+	// Metrics receives the pool's metrics; the zero value records nothing.
+	Metrics PoolMetrics
 }
 
 // Pool runs checks on a fixed number of worker goroutines (SPEC §5.1).
@@ -35,6 +64,7 @@ type Pool struct {
 	checker   Checker
 	processor ResultProcessor
 	logger    *slog.Logger
+	metrics   PoolMetrics
 
 	jobs      chan Job
 	checkCtx  context.Context // pool-owned lifetime of in-flight checks; cancelled only by CancelInFlight or Wait
@@ -66,11 +96,14 @@ func NewPool(cfg PoolConfig) (*Pool, error) {
 	// Deliberately not derived from any caller context: a shutdown signal must
 	// not abort in-flight checks (SPEC §12.2 step 3).
 	checkCtx, cancel := context.WithCancel(context.Background())
+	m := cfg.Metrics.withDefaults()
+	m.Total.Set(float64(cfg.Workers))
 	return &Pool{
 		workers:   cfg.Workers,
 		checker:   cfg.Checker,
 		processor: cfg.Processor,
 		logger:    logger,
+		metrics:   m,
 		jobs:      make(chan Job, cfg.Workers),
 		checkCtx:  checkCtx,
 		cancelRun: cancel,
@@ -164,8 +197,11 @@ func (p *Pool) work() {
 // serving jobs (SPEC §12.3).
 func (p *Pool) run(j Job) {
 	siteID := j.Target.SiteID
+	p.metrics.Busy.Inc()
 	defer func() {
+		p.metrics.Busy.Dec()
 		if v := recover(); v != nil {
+			p.metrics.Panics.Inc()
 			p.logger.Error("worker panic recovered",
 				"site_id", siteID, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))
 		}

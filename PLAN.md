@@ -1145,8 +1145,8 @@ of them before the affected task starts.
     errors increment `result_store_errors_total`. The dispatcher increments `notifications_send_total{kind, outcome}`.
   - Components take a small metrics struct; a nil-safe no-op default keeps existing tests unchanged.
 - **Definition of done:**
-  - [ ] `testutil.ToFloat64` assertions for each scheduler and pool metric in synctest scenarios.
-  - [ ] Unit tests assert each monitor and dispatcher counter; nothing is counted for discarded or failed transactions (except the error counter).
+  - [x] `testutil.ToFloat64` assertions for each scheduler and pool metric in synctest scenarios.
+  - [x] Unit tests assert each monitor and dispatcher counter; nothing is counted for discarded or failed transactions (except the error counter).
 - **Verification:** `go test -race -cover ./internal/scheduler/... ./internal/monitor/... ./internal/notify/...`
 - **Commit message:** `feat(metrics): instrument scheduler, worker pool, monitor and dispatcher`
 

@@ -7,7 +7,11 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/sergeosn/upwatch/internal/clock"
 	"github.com/sergeosn/upwatch/internal/domain"
+	"github.com/sergeosn/upwatch/internal/metrics"
 	"github.com/sergeosn/upwatch/internal/notify"
 )
 
@@ -26,6 +30,40 @@ type ResultStore interface {
 // RenderFunc renders the text of a notification (notify.Render, SPEC §9.3).
 type RenderFunc func(domain.NotificationKind, notify.MessageData) (string, error)
 
+// Metrics are the processor's metrics (SPEC §10). A nil field is replaced by
+// an unregistered collector, so the zero value records nothing visible.
+type Metrics struct {
+	Checks               *prometheus.CounterVec   // upwatch_checks_total{result, error_kind}
+	CheckDuration        *prometheus.HistogramVec // upwatch_check_duration_seconds{result}
+	Attempts             prometheus.Counter       // upwatch_check_attempts_total
+	Transitions          *prometheus.CounterVec   // upwatch_state_transitions_total{to}
+	NotificationsCreated *prometheus.CounterVec   // upwatch_notifications_created_total{kind}
+	StoreErrors          prometheus.Counter       // upwatch_result_store_errors_total
+}
+
+// withDefaults fills nil fields with unregistered collectors.
+func (m Metrics) withDefaults() Metrics {
+	if m.Checks == nil {
+		m.Checks = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "checks_total"}, []string{"result", "error_kind"})
+	}
+	if m.CheckDuration == nil {
+		m.CheckDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "check_duration_seconds"}, []string{"result"})
+	}
+	if m.Attempts == nil {
+		m.Attempts = prometheus.NewCounter(prometheus.CounterOpts{Name: "check_attempts_total"})
+	}
+	if m.Transitions == nil {
+		m.Transitions = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "state_transitions_total"}, []string{"to"})
+	}
+	if m.NotificationsCreated == nil {
+		m.NotificationsCreated = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "notifications_created_total"}, []string{"kind"})
+	}
+	if m.StoreErrors == nil {
+		m.StoreErrors = prometheus.NewCounter(prometheus.CounterOpts{Name: "result_store_errors_total"})
+	}
+	return m
+}
+
 // ProcessorConfig holds the dependencies of a Processor.
 type ProcessorConfig struct {
 	Store  ResultStore // persists results and site state
@@ -36,15 +74,22 @@ type ProcessorConfig struct {
 	// Logger receives the processor's log lines; it should already carry
 	// component=monitor (NFR-11). nil discards logs.
 	Logger *slog.Logger
+	// Clock supplies the end time of check_duration_seconds; nil means
+	// clock.Real().
+	Clock clock.Clock
+	// Metrics receives the processor's metrics; the zero value records nothing.
+	Metrics Metrics
 }
 
 // Processor evaluates finished checks and persists them through a ResultStore
 // (SPEC §5.4 step 4). It satisfies scheduler.ResultProcessor.
 type Processor struct {
-	store  ResultStore
-	policy Policy
-	render RenderFunc
-	logger *slog.Logger
+	store   ResultStore
+	policy  Policy
+	render  RenderFunc
+	logger  *slog.Logger
+	clock   clock.Clock
+	metrics Metrics
 }
 
 // NewProcessor validates cfg and returns a Processor.
@@ -67,7 +112,18 @@ func NewProcessor(cfg ProcessorConfig) (*Processor, error) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Processor{store: cfg.Store, policy: cfg.Policy, render: cfg.Render, logger: logger}, nil
+	clk := cfg.Clock
+	if clk == nil {
+		clk = clock.Real()
+	}
+	return &Processor{
+		store:   cfg.Store,
+		policy:  cfg.Policy,
+		render:  cfg.Render,
+		logger:  logger,
+		clock:   clk,
+		metrics: cfg.Metrics.withDefaults(),
+	}, nil
 }
 
 // flapWindow is the window the store counts transitions in: the policy's
@@ -85,7 +141,8 @@ func (p *Processor) flapWindow() time.Duration {
 // text is rendered inside that transaction; a render error aborts it. A result
 // for a missing or disabled site is discarded without error (FR-7 AC4). Log
 // lines are written only after the store returns, so a transition is logged
-// only once it is committed.
+// only once it is committed, and metrics are updated only after a commit
+// (a failed transaction counts only as a store error).
 func (p *Processor) Process(ctx context.Context, r domain.CheckResult) error {
 	var (
 		decision  Decision
@@ -109,6 +166,7 @@ func (p *Processor) Process(ctx context.Context, r domain.CheckResult) error {
 		err = fmt.Errorf("render %s notification: %w", *decision.Notification, renderErr)
 	}
 	if err != nil {
+		p.metrics.StoreErrors.Inc()
 		p.logger.Error("recording check result failed", "site_id", r.SiteID, "error", err)
 		return fmt.Errorf("monitor: record result for site %d: %w", r.SiteID, err)
 	}
@@ -116,6 +174,7 @@ func (p *Processor) Process(ctx context.Context, r domain.CheckResult) error {
 		p.logger.Debug("result discarded", "site_id", r.SiteID)
 		return nil
 	}
+	p.observe(r, decision)
 
 	p.logger.Debug("check result",
 		"site_id", r.SiteID,
@@ -128,6 +187,23 @@ func (p *Processor) Process(ctx context.Context, r domain.CheckResult) error {
 		p.logger.Info("status changed", "site_id", r.SiteID, "from", string(t.From), "to", string(t.To))
 	}
 	return nil
+}
+
+// observe updates the metrics for a committed result and its decision.
+func (p *Processor) observe(r domain.CheckResult, d Decision) {
+	result := metrics.ResultFailure
+	if r.Success {
+		result = metrics.ResultSuccess
+	}
+	p.metrics.Checks.WithLabelValues(result, metrics.ErrorKindLabel(r.ErrorKind)).Inc()
+	p.metrics.CheckDuration.WithLabelValues(result).Observe(max(p.clock.Now().Sub(r.CheckedAt), 0).Seconds())
+	p.metrics.Attempts.Add(float64(r.Attempts))
+	if d.Transition != nil {
+		p.metrics.Transitions.WithLabelValues(string(d.Transition.To)).Inc()
+	}
+	if d.Notification != nil {
+		p.metrics.NotificationsCreated.WithLabelValues(string(*d.Notification)).Inc()
+	}
 }
 
 // messageData collects the values of every message template (SPEC §9.3) for
