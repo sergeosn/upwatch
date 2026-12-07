@@ -1197,9 +1197,9 @@ of them before the affected task starts.
     transaction per call; notifications only in state `sent`/`failed`. `app` starts the job and stops it in shutdown
     step 5.
 - **Definition of done:**
-  - [ ] `synctest` + fake store: batching loop, stop between batches, error path, disabled mode.
-  - [ ] Validation tests for the three keys including `RETENTION=0` and `RETENTION=30m` (invalid); examples test passes.
-  - [ ] FR-30 AC1 with `RETENTION=1h`: older rows deleted, newer kept, pending notifications kept, incidents untouched.
+  - [x] `synctest` + fake store: batching loop, stop between batches, error path, disabled mode.
+  - [x] Validation tests for the three keys including `RETENTION=0` and `RETENTION=30m` (invalid); examples test passes.
+  - [x] FR-30 AC1 with `RETENTION=1h`: older rows deleted, newer kept, pending notifications kept, incidents untouched.
 - **Verification:** `go test -race -cover ./internal/retention/... ./internal/config/...`; `go test -race -tags integration -run Retention ./internal/storage/postgres/...`; `go test -race -tags integration ./internal/app/...`
 - **Commit message:** `feat(retention): delete expired checks and notifications in batches`
 

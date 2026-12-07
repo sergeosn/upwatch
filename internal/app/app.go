@@ -18,6 +18,7 @@ import (
 	"github.com/sergeosn/upwatch/internal/metrics"
 	"github.com/sergeosn/upwatch/internal/monitor"
 	"github.com/sergeosn/upwatch/internal/notify"
+	"github.com/sergeosn/upwatch/internal/retention"
 	"github.com/sergeosn/upwatch/internal/scheduler"
 	"github.com/sergeosn/upwatch/internal/storage/postgres"
 	"github.com/sergeosn/upwatch/internal/urlguard"
@@ -42,6 +43,7 @@ type store interface {
 	httpapi.HistoryRepository
 	httpapi.Readiness
 	notify.Outbox
+	retention.Store
 	metrics.StatsSource
 	Close()
 }
@@ -117,20 +119,24 @@ func Run(ctx context.Context, cfg config.Config, info BuildInfo, opts ...Option)
 	runCtx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 
-	// The scheduler and the dispatcher get their own contexts so the
-	// shutdown decides when they stop (SPEC §12.2 steps 2 and 6).
+	// The scheduler, the retention job and the dispatcher get their own
+	// contexts so the shutdown decides when they stop (SPEC §12.2 steps 2, 5
+	// and 6).
 	schedCtx, stopScheduler := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopScheduler()
+	retentionCtx, stopRetention := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopRetention()
 	dispatchCtx, stopDispatcher := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopDispatcher()
 
-	var schedWG, serverWG, dispatchWG sync.WaitGroup
+	var schedWG, serverWG, retentionWG, dispatchWG sync.WaitGroup
 	c.pool.Start()
 	schedWG.Go(func() {
 		if err := c.scheduler.Run(schedCtx); err != nil {
 			logger.ErrorContext(schedCtx, "scheduler stopped with an error", slog.String("error", err.Error()))
 		}
 	})
+	retentionWG.Go(func() { c.retention.Run(retentionCtx) })
 	dispatchWG.Go(func() { c.dispatcher.Run(dispatchCtx) })
 	serverWG.Go(func() {
 		if err := c.server.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
@@ -160,6 +166,8 @@ func Run(ctx context.Context, cfg config.Config, info BuildInfo, opts ...Option)
 		pool:           c.pool,
 		server:         c.server,
 		waitServer:     serverWG.Wait,
+		stopRetention:  stopRetention,
+		waitRetention:  retentionWG.Wait,
 		stopDispatcher: stopDispatcher,
 		waitDispatcher: dispatchWG.Wait,
 		closeStore:     closeStore,
@@ -172,11 +180,12 @@ type components struct {
 	pool       *scheduler.Pool
 	scheduler  *scheduler.Scheduler
 	dispatcher *notify.Dispatcher
+	retention  *retention.Job
 	server     *http.Server
 }
 
 // build creates the metrics registry, checker, processor, worker pool,
-// scheduler, notification dispatcher and HTTP server, and passes the metrics
+// scheduler, notification dispatcher, retention job and HTTP server, and passes the metrics
 // to each of them. Nothing is started.
 func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st store, ready func() bool) (components, error) {
 	httpLogger := componentLogger(base, componentHTTP)
@@ -273,6 +282,19 @@ func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st s
 		return components{}, fmt.Errorf("build dispatcher: %w", err)
 	}
 
+	ret, err := retention.New(retention.Config{
+		Store:     st,
+		Retention: cfg.Retention,
+		Interval:  cfg.RetentionInterval,
+		Batch:     cfg.RetentionBatch,
+		Clock:     o.clock,
+		Logger:    componentLogger(base, componentRetention),
+		Metrics:   retention.Metrics{Deleted: m.RetentionDeletedTotal},
+	})
+	if err != nil {
+		return components{}, fmt.Errorf("build retention job: %w", err)
+	}
+
 	handler := httpapi.New(httpapi.Deps{
 		Sites:   st,
 		History: st,
@@ -312,6 +334,7 @@ func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st s
 		pool:       pool,
 		scheduler:  sched,
 		dispatcher: dispatcher,
+		retention:  ret,
 		server: &http.Server{
 			Handler:           handler,
 			ReadHeaderTimeout: cfg.HTTPReadHeaderTimeout,

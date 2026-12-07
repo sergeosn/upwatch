@@ -263,6 +263,22 @@ func TestValidateRules(t *testing.T) {
 		{"NOTIFY_MAX_AGE below", func(c *Config) { c.NotifyMaxAge = time.Minute - time.Millisecond }, []string{"NOTIFY_MAX_AGE"}},
 		{"NOTIFY_MAX_AGE above", func(c *Config) { c.NotifyMaxAge = 168*time.Hour + time.Second }, []string{"NOTIFY_MAX_AGE"}},
 
+		// RETENTION: 0 (off) or >= 1h. RETENTION_INTERVAL: 1m–24h. RETENTION_BATCH: 100–100000.
+		{"RETENTION off", func(c *Config) { c.Retention = 0 }, nil},
+		{"RETENTION min", func(c *Config) { c.Retention = time.Hour }, nil},
+		{"RETENTION large", func(c *Config) { c.Retention = 8760 * time.Hour }, nil},
+		{"RETENTION 30m", func(c *Config) { c.Retention = 30 * time.Minute }, []string{"RETENTION"}},
+		{"RETENTION below", func(c *Config) { c.Retention = time.Hour - time.Millisecond }, []string{"RETENTION"}},
+		{"RETENTION negative", func(c *Config) { c.Retention = -time.Hour }, []string{"RETENTION"}},
+		{"RETENTION_INTERVAL min", func(c *Config) { c.RetentionInterval = time.Minute }, nil},
+		{"RETENTION_INTERVAL max", func(c *Config) { c.RetentionInterval = 24 * time.Hour }, nil},
+		{"RETENTION_INTERVAL below", func(c *Config) { c.RetentionInterval = time.Minute - time.Millisecond }, []string{"RETENTION_INTERVAL"}},
+		{"RETENTION_INTERVAL above", func(c *Config) { c.RetentionInterval = 24*time.Hour + time.Second }, []string{"RETENTION_INTERVAL"}},
+		{"RETENTION_BATCH min", func(c *Config) { c.RetentionBatch = 100 }, nil},
+		{"RETENTION_BATCH max", func(c *Config) { c.RetentionBatch = 100000 }, nil},
+		{"RETENTION_BATCH below", func(c *Config) { c.RetentionBatch = 99 }, []string{"RETENTION_BATCH"}},
+		{"RETENTION_BATCH above", func(c *Config) { c.RetentionBatch = 100001 }, []string{"RETENTION_BATCH"}},
+
 		// SHUTDOWN_TIMEOUT: 1s–5m.
 		{"SHUTDOWN_TIMEOUT min", func(c *Config) { c.ShutdownTimeout = time.Second }, nil},
 		{"SHUTDOWN_TIMEOUT max", func(c *Config) { c.ShutdownTimeout = 5 * time.Minute }, nil},

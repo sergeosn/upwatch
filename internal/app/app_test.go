@@ -54,9 +54,15 @@ type fakeStore struct {
 	claimed chan struct{} // closed on the first ClaimDue
 	once    sync.Once
 	closed  atomic.Bool
+
+	retentionCalls atomic.Int32
+	retained       chan time.Time // receives the cutoff of the first notifications deletion
+	retainOnce     sync.Once
 }
 
-func newFakeStore() *fakeStore { return &fakeStore{claimed: make(chan struct{})} }
+func newFakeStore() *fakeStore {
+	return &fakeStore{claimed: make(chan struct{}), retained: make(chan time.Time, 1)}
+}
 
 func (f *fakeStore) ClaimDue(context.Context, time.Time, int) ([]scheduler.Job, error) {
 	f.claims.Add(1)
@@ -113,6 +119,17 @@ func (f *fakeStore) SiteCounts(context.Context) ([]metrics.SiteCountRow, error) 
 func (f *fakeStore) PendingNotifications(context.Context) (int64, error) { return 0, nil }
 
 func (f *fakeStore) PoolStat() metrics.PoolStat { return metrics.PoolStat{} }
+
+func (f *fakeStore) DeleteChecksBefore(context.Context, time.Time, int) (int64, error) {
+	f.retentionCalls.Add(1)
+	return 0, nil
+}
+
+func (f *fakeStore) DeleteNotificationsBefore(_ context.Context, t time.Time, _ int) (int64, error) {
+	f.retentionCalls.Add(1)
+	f.retainOnce.Do(func() { f.retained <- t })
+	return 0, nil
+}
 
 func (f *fakeStore) Ping(context.Context) error { return nil }
 func (f *fakeStore) Close()                     { f.closed.Store(true) }
@@ -256,10 +273,11 @@ func TestRunServesUntilCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	errc := make(chan error, 1)
 	go func() {
 		errc <- Run(ctx, testConfig(), testInfo, WithLogWriter(&logs), withStore(st),
-			WithClock(clock.NewFake(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))),
+			WithClock(clock.NewFake(now)),
 			WithStartedHook(func(a net.Addr) { addrs <- a }),
 			WithHandler("GET /test/ping", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = io.WriteString(w, "pong")
@@ -293,6 +311,15 @@ func TestRunServesUntilCancelled(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("scheduler never claimed")
 	}
+	// FR-30: the retention job runs at start with cutoff now − RETENTION.
+	select {
+	case cutoff := <-st.retained:
+		if want := now.Add(-720 * time.Hour); !cutoff.Equal(want) {
+			t.Errorf("retention cutoff = %v, want %v", cutoff, want)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("retention job never ran")
+	}
 
 	cancel()
 	select {
@@ -318,6 +345,9 @@ func TestRunServesUntilCancelled(t *testing.T) {
 	}
 	if !strings.Contains(out, `"component":"app"`) {
 		t.Errorf("app lines lack component=app:\n%s", out)
+	}
+	if !strings.Contains(out, `"msg":"retention pass done","component":"retention"`) {
+		t.Errorf("logs lack the retention pass with component=retention:\n%s", out)
 	}
 	assertNoSecret(t, nil, out)
 }
@@ -466,5 +496,44 @@ func TestNewNotifier(t *testing.T) {
 	cfg.TelegramAPIURL = "ftp://example.com"
 	if _, err := newNotifier(cfg, logger); err == nil || strings.Contains(err.Error(), token) {
 		t.Errorf("newNotifier(bad api url) error = %v, want an error without the token", err)
+	}
+}
+
+// FR-30 AC2: with RETENTION = 0 the service runs without ever calling the
+// retention store methods.
+func TestRunRetentionDisabled(t *testing.T) {
+	t.Parallel()
+	st := newFakeStore()
+	cfg := testConfig()
+	cfg.Retention = 0
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	errc := make(chan error, 1)
+	go func() { errc <- Run(ctx, cfg, testInfo, WithLogWriter(io.Discard), withStore(st)) }()
+	select {
+	case <-st.claimed: // running: the scheduler has claimed at least once
+	case err := <-errc:
+		t.Fatalf("Run returned early: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("scheduler never claimed")
+	}
+	cancel()
+	if err := <-errc; err != nil {
+		t.Fatalf("Run = %v, want nil", err)
+	}
+	if n := st.retentionCalls.Load(); n != 0 {
+		t.Errorf("retention store calls = %d, want 0", n)
+	}
+}
+
+// An invalid retention setting fails startup.
+func TestRunRetentionBuildFailure(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig()
+	cfg.RetentionBatch = 0
+	err := Run(t.Context(), cfg, testInfo, WithLogWriter(io.Discard), withStore(newFakeStore()))
+	if err == nil || !strings.Contains(err.Error(), "retention") {
+		t.Fatalf("Run error = %v, want a retention error", err)
 	}
 }

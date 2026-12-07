@@ -43,6 +43,11 @@ type shutdownSteps struct {
 	pool          checkPool
 	server        httpServer
 	waitServer    func()
+	// stopRetention cancels the retention job's context; the job stops
+	// between batches, so a batch in progress commits before waitRetention
+	// returns.
+	stopRetention func()
+	waitRetention func()
 	// stopDispatcher cancels the dispatcher's context; it finishes the send in
 	// progress (bounded by TELEGRAM_TIMEOUT) and commits its outcome before
 	// waitDispatcher returns.
@@ -51,9 +56,8 @@ type shutdownSteps struct {
 	closeStore     func()
 }
 
-// run performs SPEC §12.2 steps 1–4, 6 and 7 under one deadline computed
-// once from timeout. Step 5 (retention) arrives with that component. It
-// returns ErrShutdownTimeout if any step ran past the deadline; every step
+// run performs SPEC §12.2 steps 1–7 under one deadline computed once from
+// timeout. It returns ErrShutdownTimeout if any step ran past the deadline; every step
 // is attempted regardless.
 func (s shutdownSteps) run(ctx context.Context) error {
 	// Detached from ctx: the caller's cancellation is what started the shutdown.
@@ -92,6 +96,13 @@ func (s shutdownSteps) run(ctx context.Context) error {
 	}
 	if !waitWithin(dctx, s.waitServer) {
 		exceeded = true
+	}
+
+	// Step 5: stop the retention job between batches.
+	s.stopRetention()
+	if !waitWithin(dctx, s.waitRetention) {
+		exceeded = true
+		s.logger.ErrorContext(ctx, "retention job did not stop before the shutdown deadline")
 	}
 
 	// Step 6: stop the dispatcher after its current send (FR-33).

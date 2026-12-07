@@ -101,15 +101,17 @@ func newSteps(rec *recorder, pool *fakePool, logs *syncBuffer, timeout time.Dura
 		pool:           pool,
 		server:         fakeServer{rec: rec},
 		waitServer:     func() { rec.add("server done") },
+		stopRetention:  func() { rec.add("stop retention") },
+		waitRetention:  func() { rec.add("retention done") },
 		stopDispatcher: func() { rec.add("stop dispatcher") },
 		waitDispatcher: func() { rec.add("dispatcher done") },
 		closeStore:     func() { rec.add("store closed") },
 	}
 }
 
-// SPEC §12.2: steps 1–4, 6 and 7 run in order (the dispatcher stops after
-// the HTTP server and before the store is closed); nothing is cancelled when the
-// checks finish in time.
+// SPEC §12.2: steps 1–7 run in order (the retention job stops after the HTTP
+// server, then the dispatcher, before the store is closed); nothing is
+// cancelled when the checks finish in time.
 func TestShutdownStepsRunInOrder(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -134,6 +136,7 @@ func TestShutdownStepsRunInOrder(t *testing.T) {
 			"not ready", "stop scheduler", "scheduler done",
 			"pool close", "checks done",
 			"server shutdown", "server done",
+			"stop retention", "retention done",
 			"stop dispatcher", "dispatcher done",
 			"store closed",
 		}
@@ -172,6 +175,7 @@ func TestShutdownCancelsHungCheckBeforeDeadline(t *testing.T) {
 			"not ready", "stop scheduler", "scheduler done",
 			"pool close", "cancel in-flight", "checks done",
 			"server shutdown", "server done",
+			"stop retention", "retention done",
 			"stop dispatcher", "dispatcher done",
 			"store closed",
 		}
@@ -205,13 +209,16 @@ func TestShutdownTimeoutWhenDeadlineExceeded(t *testing.T) {
 			"not ready", "stop scheduler", "scheduler done",
 			"pool close", "cancel in-flight",
 			"server shutdown", "server close",
+			"stop retention",
 			"stop dispatcher",
 			"store closed",
 		}
-		// Past the deadline the server and dispatcher waiters may still be
-		// running when the store is closed, so their events have no fixed
-		// position.
-		got := slices.DeleteFunc(rec.list(), func(e string) bool { return e == "server done" || e == "dispatcher done" })
+		// Past the deadline the server, retention and dispatcher waiters may
+		// still be running when the store is closed, so their events have no
+		// fixed position.
+		got := slices.DeleteFunc(rec.list(), func(e string) bool {
+			return e == "server done" || e == "retention done" || e == "dispatcher done"
+		})
 		if !slices.Equal(got, want) {
 			t.Errorf("steps = %q, want %q", got, want)
 		}
@@ -284,7 +291,7 @@ func TestShutdownWaitsForDispatcherSend(t *testing.T) {
 			t.Errorf("shutdown took %v, want 2s (the send)", elapsed)
 		}
 		got := rec.list()
-		if want := []string{"server done", "stop dispatcher", "dispatcher done", "store closed"}; !slices.Equal(got[len(got)-4:], want) {
+		if want := []string{"retention done", "stop dispatcher", "dispatcher done", "store closed"}; !slices.Equal(got[len(got)-4:], want) {
 			t.Errorf("steps = %q, want them to end with %q", got, want)
 		}
 	})
@@ -350,4 +357,74 @@ func TestJoinShutdown(t *testing.T) {
 			}
 		})
 	}
+}
+
+// SPEC §12.2 step 5: the shutdown waits for the retention batch in progress
+// after stopping the job, and stops the dispatcher only afterwards.
+func TestShutdownWaitsForRetentionBatch(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		rec := &recorder{}
+		pool := newFakePool(rec, true)
+		pool.finish()
+		var logs syncBuffer
+		steps := newSteps(rec, pool, &logs, 5*time.Second)
+		stopped := make(chan struct{})
+		steps.stopRetention = func() {
+			rec.add("stop retention")
+			close(stopped)
+		}
+		steps.waitRetention = func() {
+			<-stopped
+			time.Sleep(time.Second) // the batch in progress
+			rec.add("retention done")
+		}
+
+		start := time.Now()
+		if err := steps.run(t.Context()); err != nil {
+			t.Fatalf("run = %v, want nil", err)
+		}
+		if elapsed := time.Since(start); elapsed != time.Second {
+			t.Errorf("shutdown took %v, want 1s (the batch)", elapsed)
+		}
+		got := rec.list()
+		want := []string{"server done", "stop retention", "retention done", "stop dispatcher", "dispatcher done", "store closed"}
+		if !slices.Equal(got[len(got)-len(want):], want) {
+			t.Errorf("steps = %q, want them to end with %q", got, want)
+		}
+	})
+}
+
+// A retention job that does not stop before the deadline makes the shutdown
+// return ErrShutdownTimeout at the deadline; the dispatcher is still stopped
+// and the store closed.
+func TestShutdownStuckRetention(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = 2 * time.Second
+		rec := &recorder{}
+		pool := newFakePool(rec, true)
+		pool.finish()
+		var logs syncBuffer
+		steps := newSteps(rec, pool, &logs, timeout)
+		unblock := make(chan struct{})
+		steps.waitRetention = func() { <-unblock }
+
+		start := time.Now()
+		if err := steps.run(t.Context()); !errors.Is(err, ErrShutdownTimeout) {
+			t.Fatalf("run = %v, want ErrShutdownTimeout", err)
+		}
+		if elapsed := time.Since(start); elapsed != timeout {
+			t.Errorf("shutdown took %v, want %v", elapsed, timeout)
+		}
+		got := rec.list()
+		if !slices.Contains(got, "stop dispatcher") || got[len(got)-1] != "store closed" {
+			t.Errorf("steps = %q, want the dispatcher stopped and the store closed last", got)
+		}
+		if out := logs.String(); !strings.Contains(out, `"msg":"retention job did not stop before the shutdown deadline"`) {
+			t.Errorf("stuck retention not logged:\n%s", out)
+		}
+		close(unblock)
+		synctest.Wait()
+	})
 }

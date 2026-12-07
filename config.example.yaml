@@ -79,5 +79,12 @@ notify_backoff_max: 5m
 notify_max_attempts: 20
 notify_max_age: 24h
 
+# Data retention (FR-30): delete checks and sent/failed notifications older
+# than retention (0 = off, or >= 1h) every retention_interval (1m-24h), in
+# batches of retention_batch rows (100-100000). Incidents are kept forever.
+retention: 720h
+retention_interval: 1h
+retention_batch: 10000
+
 # Graceful shutdown deadline
 shutdown_timeout: 30s

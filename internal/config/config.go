@@ -75,6 +75,10 @@ type Config struct {
 	NotifyMaxAttempts  int           // NOTIFY_MAX_ATTEMPTS
 	NotifyMaxAge       time.Duration // NOTIFY_MAX_AGE
 
+	Retention         time.Duration // RETENTION; 0 disables the retention job
+	RetentionInterval time.Duration // RETENTION_INTERVAL
+	RetentionBatch    int           // RETENTION_BATCH
+
 	ShutdownTimeout time.Duration // SHUTDOWN_TIMEOUT
 }
 
@@ -264,6 +268,11 @@ func registry() []key {
 		durationKey("NOTIFY_BACKOFF_MAX", 5*time.Minute, func(c *Config) *time.Duration { return &c.NotifyBackoffMax }),
 		intKey("NOTIFY_MAX_ATTEMPTS", 20, func(c *Config) *int { return &c.NotifyMaxAttempts }, between(1, 100)),
 		durationKey("NOTIFY_MAX_AGE", 24*time.Hour, func(c *Config) *time.Duration { return &c.NotifyMaxAge }, between(time.Minute, 168*time.Hour)),
+
+		// Data retention (FR-30): 0 turns the job off (AC2).
+		durationKey("RETENTION", 720*time.Hour, func(c *Config) *time.Duration { return &c.Retention }, zeroOr(atLeast(time.Hour))),
+		durationKey("RETENTION_INTERVAL", time.Hour, func(c *Config) *time.Duration { return &c.RetentionInterval }, between(time.Minute, 24*time.Hour)),
+		intKey("RETENTION_BATCH", 10000, func(c *Config) *int { return &c.RetentionBatch }, between(100, 100000)),
 
 		durationKey("SHUTDOWN_TIMEOUT", 30*time.Second, func(c *Config) *time.Duration { return &c.ShutdownTimeout }, between(time.Second, 5*time.Minute)),
 	}

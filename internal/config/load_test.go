@@ -94,6 +94,9 @@ func TestDefaults(t *testing.T) {
 		NotifyBackoffMax:      5 * time.Minute,
 		NotifyMaxAttempts:     20,
 		NotifyMaxAge:          24 * time.Hour,
+		Retention:             720 * time.Hour,
+		RetentionInterval:     time.Hour,
+		RetentionBatch:        10000,
 		ShutdownTimeout:       30 * time.Second,
 	}
 	if got := Defaults(); got != want {

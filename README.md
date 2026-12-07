@@ -266,6 +266,7 @@ An invalid value stops startup with exit code 2 and a list of every invalid key.
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | empty | Telegram bot and chat for notifications; both empty = log mode ([Telegram setup](#telegram-setup)) |
 | `NOTIFY_BACKOFF_BASE` / `NOTIFY_BACKOFF_MAX` | `5s` / `5m` | Retry delay of a failed notification, doubling up to the maximum |
 | `NOTIFY_MAX_ATTEMPTS` / `NOTIFY_MAX_AGE` | `20` / `24h` | When an undeliverable notification is given up |
+| `RETENTION` / `RETENTION_INTERVAL` / `RETENTION_BATCH` | `720h` / `1h` / `10000` | Delete checks and sent/failed notifications older than `RETENTION` (`0` = keep forever) every interval, in batches; incidents are kept |
 | `SHUTDOWN_TIMEOUT` | `30s` | Deadline for graceful shutdown |
 
 ## Development
