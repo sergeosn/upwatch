@@ -550,9 +550,9 @@ of them before the affected task starts.
   `WithLogWriter(io.Writer)`, `WithHandler(pattern, http.Handler)` (test-only routes, FR-33 AC2),
   `WithStartedHook(func(net.Addr))`, `WithClock(clock.Clock)`.
 - **Definition of done:**
-  - [ ] Unit test (no Docker): unreachable DSN `postgres://u:s3cretpw@127.0.0.1:1/db`, `DB_CONNECT_TIMEOUT=1s` → `Run` returns an error; neither the error nor captured logs contain `s3cretpw` (NFR-9).
-  - [ ] Unit test: address already in use → error before components start.
-  - [ ] Manual: `UPWATCH_DATABASE_URL=… go run ./cmd/upwatch` is not yet wired (T-27); exercised via `make test-integration` in T-26.
+  - [x] Unit test (no Docker): unreachable DSN `postgres://u:s3cretpw@127.0.0.1:1/db`, `DB_CONNECT_TIMEOUT=1s` → `Run` returns an error; neither the error nor captured logs contain `s3cretpw` (NFR-9).
+  - [x] Unit test: address already in use → error before components start.
+  - [x] Manual: `UPWATCH_DATABASE_URL=… go run ./cmd/upwatch` is not yet wired (T-27); exercised via `make test-integration` in T-26.
 - **Verification:** `go test -race ./internal/app/...`
 - **Commit message:** `feat(app): wire components and start the service`
 
