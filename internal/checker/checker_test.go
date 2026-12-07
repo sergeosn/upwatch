@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/sergeosn/upwatch/internal/clock"
 	"github.com/sergeosn/upwatch/internal/domain"
+	"github.com/sergeosn/upwatch/internal/urlguard"
 )
 
 const testUserAgent = "upwatch/test"
@@ -236,6 +238,99 @@ func TestCheckRedirects(t *testing.T) {
 				t.Errorf("failed result = %+v, want message, no status code, no response time", res)
 			}
 		})
+	}
+}
+
+// connCountingServer starts an httptest server answering 200 whose ConnState
+// hook counts every new connection.
+func connCountingServer(t *testing.T, h http.Handler) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var conns atomic.Int32
+	srv := httptest.NewUnstartedServer(h)
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return srv, &conns
+}
+
+func serverPort(t *testing.T, srv *httptest.Server) uint16 {
+	t.Helper()
+	ap, err := netip.ParseAddrPort(srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ap.Port()
+}
+
+// TestCheckBlockedRedirect is FR-14 AC2: server A redirects to server B, the
+// predicate blocks only B's port, so the check fails with blocked_address and
+// B never sees a connection.
+func TestCheckBlockedRedirect(t *testing.T) {
+	t.Parallel()
+
+	b, bConns := connCountingServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	a, aConns := connCountingServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, b.URL+"/", http.StatusFound)
+	}))
+	bPort := serverPort(t, b)
+
+	c := New(Config{
+		UserAgent:    testUserAgent,
+		MaxRedirects: 5,
+		MaxBodyBytes: 1024,
+		Clock:        clock.NewFake(testCheckedAt),
+		Blocked:      func(ap netip.AddrPort) bool { return ap.Port() == bPort },
+	})
+	res := mustCheck(t, c, target(a.URL+"/", 5*time.Second))
+
+	if res.Success || res.ErrorKind != domain.ErrorKindBlockedAddress {
+		t.Fatalf("result = %+v, want failed check with %q", res, domain.ErrorKindBlockedAddress)
+	}
+	if res.StatusCode != 0 || res.ResponseTime >= 0 || res.Error == "" {
+		t.Errorf("result = %+v, want message, no status code, no response time", res)
+	}
+	if n := aConns.Load(); n != 1 {
+		t.Errorf("server A connections = %d, want 1", n)
+	}
+	if n := bConns.Load(); n != 0 {
+		t.Errorf("server B connections = %d, want 0 (dial must be refused before connecting)", n)
+	}
+}
+
+// TestCheckBlockedDirect covers FR-14 AC1 with the NFR-7 table: a check of a
+// loopback server fails with blocked_address and makes no TCP connection, while
+// a nil predicate allows it.
+func TestCheckBlockedDirect(t *testing.T) {
+	t.Parallel()
+
+	srv, conns := connCountingServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	guarded := New(Config{
+		UserAgent: testUserAgent, MaxRedirects: 5, MaxBodyBytes: 1024,
+		Clock: clock.NewFake(testCheckedAt), Blocked: urlguard.IsBlockedAddrPort,
+	})
+	res := mustCheck(t, guarded, target(srv.URL+"/", 5*time.Second))
+	if res.Success || res.ErrorKind != domain.ErrorKindBlockedAddress {
+		t.Fatalf("guarded result = %+v, want %q", res, domain.ErrorKindBlockedAddress)
+	}
+	if !strings.Contains(res.Error, "127.0.0.1") {
+		t.Errorf("error %q does not name the refused address", res.Error)
+	}
+	if n := conns.Load(); n != 0 {
+		t.Fatalf("connections = %d, want 0", n)
+	}
+
+	res = mustCheck(t, newTestChecker(t), target(srv.URL+"/", 5*time.Second))
+	if !res.Success {
+		t.Fatalf("unguarded result = %+v, want success", res)
 	}
 }
 

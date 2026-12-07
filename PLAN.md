@@ -716,11 +716,11 @@ of them before the affected task starts.
     true, in which case it logs WARN at startup. The e2e harness sets `SSRF_ALLOW_PRIVATE=true` (its targets are on
     127.0.0.1).
 - **Definition of done:**
-  - [ ] FR-14 AC2: server A redirects to server B, predicate blocks only B's port → failed check with `blocked_address`, B's `ConnState` sees no connection.
-  - [ ] Unit tests of `Control` for blocked/allowed and malformed addresses; `urlguard` coverage ≥ 95 %.
-  - [ ] Config load test covers default, YAML and env values of `SSRF_ALLOW_PRIVATE`; examples test passes.
-  - [ ] FR-14 AC3 (integration test in `internal/app`): check of an `httptest` server on 127.0.0.1 succeeds with the flag true and fails with `blocked_address` when false.
-  - [ ] WARN log asserted when the flag is true; existing e2e tests still pass.
+  - [x] FR-14 AC2: server A redirects to server B, predicate blocks only B's port → failed check with `blocked_address`, B's `ConnState` sees no connection.
+  - [x] Unit tests of `Control` for blocked/allowed and malformed addresses; `urlguard` coverage ≥ 95 %.
+  - [x] Config load test covers default, YAML and env values of `SSRF_ALLOW_PRIVATE`; examples test passes.
+  - [x] FR-14 AC3 (integration test in `internal/app`): check of an `httptest` server on 127.0.0.1 succeeds with the flag true and fails with `blocked_address` when false.
+  - [x] WARN log asserted when the flag is true; existing e2e tests still pass.
 - **Verification:** `go test -race -cover ./internal/urlguard/... ./internal/checker/... ./internal/config/...`; `go test -race -tags integration ./internal/app/...`; `make test-e2e`
 - **Commit message:** `feat(checker): block internal addresses at dial time with SSRF_ALLOW_PRIVATE override`
 

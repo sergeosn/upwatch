@@ -40,5 +40,9 @@ check_max_body_bytes: 1048576
 failure_threshold: 3
 recovery_threshold: 2
 
+# SSRF guard: true lets checks and registrations reach internal addresses
+# (loopback, private, link-local, ...). Dev/tests only; logs a WARN at startup.
+ssrf_allow_private: false
+
 # Graceful shutdown deadline
 shutdown_timeout: 30s

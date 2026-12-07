@@ -79,6 +79,7 @@ func TestDefaults(t *testing.T) {
 		CheckMaxBodyBytes:     1048576,
 		FailureThreshold:      3,
 		RecoveryThreshold:     2,
+		SSRFAllowPrivate:      false,
 		ShutdownTimeout:       30 * time.Second,
 	}
 	if got := Defaults(); got != want {
@@ -107,12 +108,22 @@ func TestRegistryCoversEveryFieldOnce(t *testing.T) {
 
 	// Each key must write a distinct field: setting every key from a zero
 	// Config must leave no field at its zero value (all defaults are non-zero
-	// except DATABASE_URL, which is set explicitly here).
+	// except DATABASE_URL and SSRF_ALLOW_PRIVATE, which are set explicitly here
+	// through their keys' setters).
 	var c Config
 	for _, k := range keys {
 		k.setDefault(&c)
+		switch k.name {
+		case "DATABASE_URL":
+			if err := k.set(&c, "postgres://x"); err != nil {
+				t.Fatal(err)
+			}
+		case "SSRF_ALLOW_PRIVATE":
+			if err := k.set(&c, "true"); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-	c.DatabaseURL = "postgres://x"
 	v := reflect.ValueOf(c)
 	for i := range v.NumField() {
 		if v.Field(i).IsZero() {
@@ -170,6 +181,25 @@ func TestLoadPrecedence(t *testing.T) {
 		{
 			name:  "bool default",
 			check: func(c Config) any { return c.MigrateOnStart }, want: true,
+		},
+		// SSRF_ALLOW_PRIVATE (T-34): default false, YAML and env both set it.
+		{
+			name:  "ssrf_allow_private default",
+			check: func(c Config) any { return c.SSRFAllowPrivate }, want: false,
+		},
+		{
+			name: "ssrf_allow_private yaml", yaml: "ssrf_allow_private: true\n",
+			check: func(c Config) any { return c.SSRFAllowPrivate }, want: true,
+		},
+		{
+			name:  "ssrf_allow_private env",
+			env:   map[string]string{"UPWATCH_SSRF_ALLOW_PRIVATE": "true"},
+			check: func(c Config) any { return c.SSRFAllowPrivate }, want: true,
+		},
+		{
+			name: "ssrf_allow_private env over yaml", yaml: "ssrf_allow_private: true\n",
+			env:   map[string]string{"UPWATCH_SSRF_ALLOW_PRIVATE": "false"},
+			check: func(c Config) any { return c.SSRFAllowPrivate }, want: false,
 		},
 		{
 			name: "duration env", yaml: "scheduler_tick: 2s\n",
@@ -365,6 +395,7 @@ func TestLoadInvalidValues(t *testing.T) {
 		{name: "env empty int", env: map[string]string{"UPWATCH_DB_MAX_CONNS": ""}, wantKey: "DB_MAX_CONNS", wantMsg: []string{"UPWATCH_DB_MAX_CONNS"}},
 		{name: "yaml int", yaml: "worker_count: many\n", wantKey: "WORKER_COUNT", wantMsg: []string{"worker_count", `"many"`}},
 		{name: "yaml bool", yaml: "migrate_on_start: 3\n", wantKey: "MIGRATE_ON_START", wantMsg: []string{"migrate_on_start"}},
+		{name: "env ssrf_allow_private", env: map[string]string{"UPWATCH_SSRF_ALLOW_PRIVATE": "yes"}, wantKey: "SSRF_ALLOW_PRIVATE", wantMsg: []string{"UPWATCH_SSRF_ALLOW_PRIVATE"}},
 		{name: "yaml duration", yaml: "shutdown_timeout: soon\n", wantKey: "SHUTDOWN_TIMEOUT", wantMsg: []string{"shutdown_timeout"}},
 		{name: "yaml null int", yaml: "worker_count:\n", wantKey: "WORKER_COUNT", wantMsg: []string{"worker_count"}},
 		{name: "yaml list value", yaml: "worker_count: [1, 2]\n", wantKey: "WORKER_COUNT", wantMsg: []string{"worker_count"}},

@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -83,6 +84,7 @@ func TestRunStartReadyShutdown(t *testing.T) {
 	cfg.MinInterval = time.Second
 	cfg.SchedulerTick = 50 * time.Millisecond
 	cfg.ShutdownTimeout = 10 * time.Second
+	cfg.SSRFAllowPrivate = true // the target runs on 127.0.0.1
 
 	var logs syncBuffer
 	addrs := make(chan net.Addr, 1)
@@ -176,4 +178,125 @@ func httpPost(t *testing.T, url, body string) int {
 	}
 	_ = resp.Body.Close()
 	return resp.StatusCode
+}
+
+// FR-14 AC3, T-34: a check of an httptest server on 127.0.0.1 succeeds with
+// SSRF_ALLOW_PRIVATE=true and fails with blocked_address (no connection made)
+// when it is false. The WARN line appears only when the flag is true. The site
+// is inserted directly so the test does not depend on registration checks.
+func TestRunSSRFAllowPrivate(t *testing.T) {
+	tests := []struct {
+		allowPrivate bool
+		wantSuccess  bool
+		wantKind     *string
+		wantConns    int32
+	}{
+		{allowPrivate: true, wantSuccess: true, wantConns: 1},
+		{allowPrivate: false, wantSuccess: false, wantKind: ptr("blocked_address"), wantConns: 0},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("allow_private=%t", tt.allowPrivate), func(t *testing.T) {
+			testDB.Reset(t)
+
+			var conns atomic.Int32
+			target := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			}))
+			target.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+				if s == http.StateNew {
+					conns.Add(1)
+				}
+			}
+			target.Start()
+			t.Cleanup(target.Close)
+
+			cfg := config.Defaults()
+			cfg.DatabaseURL = testDB.DSN()
+			cfg.MigrateOnStart = true
+			cfg.HTTPAddr = "127.0.0.1:0"
+			cfg.SchedulerTick = 50 * time.Millisecond
+			cfg.ShutdownTimeout = 10 * time.Second
+			cfg.SSRFAllowPrivate = tt.allowPrivate
+
+			var logs syncBuffer
+			started := make(chan struct{})
+			ctx, cancel := context.WithCancel(t.Context())
+			errc := make(chan error, 1)
+			go func() {
+				errc <- Run(ctx, cfg, testInfo, WithLogWriter(&logs),
+					WithStartedHook(func(net.Addr) { close(started) }))
+			}()
+			t.Cleanup(func() {
+				cancel()
+				select {
+				case err := <-errc:
+					if err != nil {
+						t.Errorf("Run = %v, want nil", err)
+					}
+				case <-time.After(cfg.ShutdownTimeout + 5*time.Second):
+					t.Error("Run did not return after cancel")
+				}
+				if t.Failed() {
+					t.Logf("service logs:\n%s", logs.String())
+				}
+			})
+			select {
+			case <-started:
+			case err := <-errc:
+				t.Fatalf("Run returned early: %v", err)
+			case <-time.After(time.Minute):
+				t.Fatal("service did not start")
+			}
+
+			conn, err := pgx.Connect(t.Context(), testDB.DSN())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			if _, err := conn.Exec(t.Context(),
+				`INSERT INTO sites (name, url, interval_seconds, timeout_seconds, next_check_at, created_at, updated_at)
+				 VALUES ('target', $1, 60, 5, $2, $2, $2)`, target.URL+"/", now); err != nil {
+				t.Fatal(err)
+			}
+
+			var (
+				success bool
+				kind    *string
+			)
+			waitFor(t, 10*time.Second, "the first check", func() bool {
+				err := conn.QueryRow(t.Context(),
+					`SELECT success, error_kind FROM checks WHERE site_id = 1 ORDER BY id LIMIT 1`).Scan(&success, &kind)
+				return err == nil
+			})
+			if success != tt.wantSuccess || !equalPtr(kind, tt.wantKind) {
+				t.Errorf("check success=%t error_kind=%v, want success=%t error_kind=%v",
+					success, deref(kind), tt.wantSuccess, deref(tt.wantKind))
+			}
+			if n := conns.Load(); n != tt.wantConns {
+				t.Errorf("target connections = %d, want %d", n, tt.wantConns)
+			}
+
+			warned := strings.Contains(logs.String(), `"level":"WARN","msg":"SSRF guard disabled`)
+			if warned != tt.allowPrivate {
+				t.Errorf("SSRF WARN logged = %t, want %t\n%s", warned, tt.allowPrivate, logs.String())
+			}
+		})
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func equalPtr[T comparable](a, b *T) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return "<nil>"
+	}
+	return *s
 }

@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sergeosn/upwatch/internal/domain"
+	"github.com/sergeosn/upwatch/internal/urlguard"
 )
 
 // urlErr wraps err the way net/http.Client.Do does.
@@ -34,6 +35,7 @@ func TestClassify(t *testing.T) {
 	dnsNotFound := &net.DNSError{Err: "no such host", Name: "nonexistent.invalid", IsNotFound: true}
 	certVerify := &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}
 	refused := os.NewSyscallError("connect", syscall.ECONNREFUSED)
+	blocked := fmt.Errorf("urlguard: refusing to connect to 10.0.0.5:80: %w", urlguard.ErrBlockedAddress)
 
 	tests := []struct {
 		name        string
@@ -76,6 +78,11 @@ func TestClassify(t *testing.T) {
 		{name: "redirect scheme", err: urlErr(errRedirectScheme), want: domain.ErrorKindTooManyRedirects},
 		{name: "redirect scheme wrapped", err: urlErr(fmt.Errorf("hop 2: %w", errRedirectScheme)), want: domain.ErrorKindTooManyRedirects},
 
+		// blocked_address (FR-14): the guard's error arrives as a dial error.
+		{name: "blocked address in dial", err: urlErr(dialErr(blocked)), want: domain.ErrorKindBlockedAddress},
+		{name: "blocked address bare", err: urlguard.ErrBlockedAddress, want: domain.ErrorKindBlockedAddress},
+		{name: "attempt deadline wins over blocked address", err: urlErr(dialErr(blocked)), deadlineHit: true, want: domain.ErrorKindTimeout},
+
 		// connection.
 		{name: "connection refused", err: urlErr(dialErr(refused)), want: domain.ErrorKindConnection},
 		{name: "bare ECONNREFUSED", err: syscall.ECONNREFUSED, want: domain.ErrorKindConnection},
@@ -102,7 +109,7 @@ func TestClassify(t *testing.T) {
 			if got != tc.want {
 				t.Errorf("classify(%v, %t) = %q, want %q", tc.err, tc.deadlineHit, got, tc.want)
 			}
-			if !got.Valid() || got == domain.ErrorKindBlockedAddress || got == domain.ErrorKindHTTPStatus {
+			if !got.Valid() || got == domain.ErrorKindHTTPStatus {
 				t.Errorf("classify returned kind %q, which it must never produce", got)
 			}
 		})

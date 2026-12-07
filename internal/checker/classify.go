@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sergeosn/upwatch/internal/domain"
+	"github.com/sergeosn/upwatch/internal/urlguard"
 )
 
 // maxErrorBytes is the maximum length of a stored error message (FR-13 AC2).
@@ -47,13 +48,18 @@ var urlPattern = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.\-]*://[^\s"'<>]+`)
 // classify maps the error of one check attempt to exactly one error kind
 // (FR-13). attemptDeadlineHit reports that the attempt's own deadline expired,
 // which wins over whatever error the transport surfaced. A nil error with no
-// deadline hit is ErrorKindNone. blocked_address is not produced here (FR-14).
+// deadline hit is ErrorKindNone. A dial refused by the SSRF guard is
+// blocked_address (FR-14), checked before the generic dial failure.
 func classify(err error, attemptDeadlineHit bool) domain.ErrorKind {
 	if attemptDeadlineHit {
 		return domain.ErrorKindTimeout
 	}
 	if err == nil {
 		return domain.ErrorKindNone
+	}
+
+	if errors.Is(err, urlguard.ErrBlockedAddress) {
+		return domain.ErrorKindBlockedAddress
 	}
 
 	var netErr net.Error

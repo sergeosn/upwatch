@@ -50,6 +50,8 @@ type Config struct {
 	FailureThreshold  int // FAILURE_THRESHOLD
 	RecoveryThreshold int // RECOVERY_THRESHOLD
 
+	SSRFAllowPrivate bool // SSRF_ALLOW_PRIVATE (dev/tests only)
+
 	ShutdownTimeout time.Duration // SHUTDOWN_TIMEOUT
 }
 
@@ -206,6 +208,9 @@ func registry() []key {
 
 		intKey("FAILURE_THRESHOLD", 3, func(c *Config) *int { return &c.FailureThreshold }, between(1, 10)),
 		intKey("RECOVERY_THRESHOLD", 2, func(c *Config) *int { return &c.RecoveryThreshold }, between(1, 10)),
+
+		// Disables the SSRF guard (FR-3, FR-14); any bool is valid.
+		boolKey("SSRF_ALLOW_PRIVATE", false, func(c *Config) *bool { return &c.SSRFAllowPrivate }),
 
 		durationKey("SHUTDOWN_TIMEOUT", 30*time.Second, func(c *Config) *time.Duration { return &c.ShutdownTimeout }, between(time.Second, 5*time.Minute)),
 	}

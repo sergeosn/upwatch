@@ -7,10 +7,12 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/sergeosn/upwatch/internal/clock"
 	"github.com/sergeosn/upwatch/internal/domain"
+	"github.com/sergeosn/upwatch/internal/urlguard"
 )
 
 // maxResponseHeaderBytes caps the size of response headers (SPEC §8.3).
@@ -37,6 +39,11 @@ type Config struct {
 	MaxRedirects int         // CHECK_MAX_REDIRECTS (FR-11 AC2)
 	MaxBodyBytes int         // CHECK_MAX_BODY_BYTES (FR-11 AC5)
 	Clock        clock.Clock // source of CheckedAt; nil means clock.Real()
+
+	// Blocked reports whether a connection to an address must be refused
+	// (FR-14). It is consulted for every dial, including redirects, with the
+	// IP actually dialed. Nil allows every address (SSRF_ALLOW_PRIVATE=true).
+	Blocked func(netip.AddrPort) bool
 }
 
 // HTTPChecker checks targets with HTTP GET (FR-11). It is safe for concurrent use.
@@ -51,16 +58,21 @@ var _ Checker = (*HTTPChecker)(nil)
 
 // New returns an HTTPChecker with one dedicated http.Client: no proxy, no
 // keep-alives, no cookie jar, and a redirect policy limited to cfg.MaxRedirects
-// http/https hops. Per-attempt deadlines (DNS, connect, TLS, redirects, headers)
+// http/https hops. When cfg.Blocked is set, the dialer refuses blocked
+// addresses before connecting (FR-14). Per-attempt deadlines (DNS, connect, TLS, redirects, headers)
 // come from the attempt context (FR-11 AC6).
 func New(cfg Config) *HTTPChecker {
 	clk := cfg.Clock
 	if clk == nil {
 		clk = clock.Real()
 	}
+	dialer := &net.Dialer{}
+	if cfg.Blocked != nil {
+		dialer.Control = urlguard.Control(cfg.Blocked)
+	}
 	transport := &http.Transport{
 		Proxy:                  nil, // FR-11 AC1a: ignore HTTP_PROXY/HTTPS_PROXY
-		DialContext:            (&net.Dialer{}).DialContext,
+		DialContext:            dialer.DialContext,
 		DisableKeepAlives:      true,
 		MaxResponseHeaderBytes: maxResponseHeaderBytes,
 	}

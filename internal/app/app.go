@@ -18,6 +18,7 @@ import (
 	"github.com/sergeosn/upwatch/internal/monitor"
 	"github.com/sergeosn/upwatch/internal/scheduler"
 	"github.com/sergeosn/upwatch/internal/storage/postgres"
+	"github.com/sergeosn/upwatch/internal/urlguard"
 )
 
 // maxHeaderBytes caps request headers (NFR-8).
@@ -62,6 +63,10 @@ func Run(ctx context.Context, cfg config.Config, info BuildInfo, opts ...Option)
 		slog.String("commit", info.Commit),
 		slog.String("date", info.Date),
 		slog.Attr{Key: "config", Value: slog.GroupValue(cfg.Summary()...)})
+	if cfg.SSRFAllowPrivate {
+		logger.WarnContext(ctx, "SSRF guard disabled: checks may connect to internal addresses; use only in development and tests",
+			slog.String("key", "SSRF_ALLOW_PRIVATE"))
+	}
 
 	// Step 3: connect, retrying until DB_CONNECT_TIMEOUT.
 	st, err := o.connect(ctx, cfg, logger, o.clock)
@@ -158,12 +163,16 @@ type components struct {
 // build creates the checker, processor, worker pool, scheduler and HTTP
 // server. Nothing is started.
 func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st store, ready func() bool) (components, error) {
-	chk := checker.New(checker.Config{
+	chkCfg := checker.Config{
 		UserAgent:    "upwatch/" + info.Version,
 		MaxRedirects: cfg.CheckMaxRedirects,
 		MaxBodyBytes: cfg.CheckMaxBodyBytes,
 		Clock:        o.clock,
-	})
+	}
+	if !cfg.SSRFAllowPrivate {
+		chkCfg.Blocked = urlguard.IsBlockedAddrPort // FR-14 dial-time guard
+	}
+	chk := checker.New(chkCfg)
 	proc, err := monitor.NewProcessor(monitor.ProcessorConfig{
 		Store: st,
 		Policy: monitor.Policy{
