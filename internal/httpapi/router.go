@@ -19,14 +19,21 @@ type Deps struct {
 	Logger *slog.Logger
 	// Limits holds the interval/timeout bounds and defaults for validation.
 	Limits Limits
+	// Readiness pings the database for /readyz. nil makes /readyz 503.
+	Readiness Readiness
+	// Ready reports whether startup finished and shutdown has not started;
+	// app backs it with an atomic.Bool. nil makes /readyz 503.
+	Ready func() bool
 }
 
 // api holds the dependencies shared by every handler.
 type api struct {
-	sites  SiteRepository
-	clock  clock.Clock
-	logger *slog.Logger
-	limits Limits
+	sites     SiteRepository
+	clock     clock.Clock
+	logger    *slog.Logger
+	limits    Limits
+	readiness Readiness
+	ready     func() bool
 }
 
 // New returns the HTTP handler of the API (SPEC §7).
@@ -35,7 +42,10 @@ type api struct {
 // plain-text defaults: 404 route_not_found, or 405 method_not_allowed with the
 // mux's Allow header when the path exists for other methods (SPEC §7.2).
 func New(d Deps) http.Handler {
-	a := &api{sites: d.Sites, clock: d.Clock, logger: d.Logger, limits: d.Limits}
+	a := &api{
+		sites: d.Sites, clock: d.Clock, logger: d.Logger, limits: d.Limits,
+		readiness: d.Readiness, ready: d.Ready,
+	}
 	if a.logger == nil {
 		a.logger = slog.New(slog.DiscardHandler)
 	}
@@ -49,7 +59,10 @@ func New(d Deps) http.Handler {
 
 // routes registers every endpoint on mux. An endpoint whose dependency is
 // missing is left out rather than registered to fail at request time.
+// The health endpoints are always present: /readyz answers 503 on its own
+// when its dependencies are missing.
 func (a *api) routes(mux *http.ServeMux) {
+	a.healthRoutes(mux)
 	if a.sites != nil {
 		a.siteRoutes(mux)
 	}

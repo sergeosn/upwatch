@@ -532,7 +532,7 @@ of them before the affected task starts.
   timeout succeeds; otherwise `503` problem `not_ready`. No authentication on either (auth arrives in T-78 and must
   skip them).
 - **Definition of done:**
-  - [ ] Tests: healthz 200; readyz 200 / 503 for not-started, ping error, and ping exceeding 1 s.
+  - [x] Tests: healthz 200; readyz 200 / 503 for not-started, ping error, and ping exceeding 1 s.
 - **Verification:** `go test -race ./internal/httpapi/...`
 - **Commit message:** `feat(httpapi): add health and readiness endpoints`
 
