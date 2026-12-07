@@ -1,0 +1,5 @@
+🔴 <b>DOWN</b> · Example API
+https://api.example.com/health
+Since: 2026-12-06 08:12:00 UTC
+Reason: http_status: unexpected status 503
+Failed checks: 3

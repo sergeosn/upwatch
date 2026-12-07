@@ -950,8 +950,8 @@ of them before the affected task starts.
   `2006-01-02 15:04:05 UTC`, `Duration.Round(time.Second).String()`, reason truncated to 300 bytes, result ≤ 4096
   chars. Golden tests support an `-update` flag.
 - **Definition of done:**
-  - [ ] `down.golden` equals the §9.3 example exactly; no trailing newline asserted.
-  - [ ] Golden tests for all 4 kinds plus the escaping case (site named `<b>&`) pass (FR-22 AC1).
+  - [x] `down.golden` equals the §9.3 example exactly; no trailing newline asserted.
+  - [x] Golden tests for all 4 kinds plus the escaping case (site named `<b>&`) pass (FR-22 AC1).
 - **Verification:** `go test -race -run Render ./internal/notify/...`
 - **Commit message:** `feat(notify): render notification messages from embedded templates`
 

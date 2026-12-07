@@ -1,0 +1,5 @@
+🔴 <b>DOWN</b> · &lt;b&gt;&amp;
+https://example.com/?a=1&amp;b=&lt;2&gt;
+Since: 2026-12-06 08:12:00 UTC
+Reason: http_status: unexpected &#34;status&#34; 503 &lt;html&gt;
+Failed checks: 3

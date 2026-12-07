@@ -1,0 +1,35 @@
+{{- /*
+Notification message templates (SPEC §9.3). One block per domain.NotificationKind.
+Every value is pre-formatted and HTML-escaped by render.go; the templates only lay
+out the lines. Trim markers keep each block free of leading and trailing newlines:
+the rendered text must match §9.3 byte-for-byte and has no trailing newline.
+*/ -}}
+
+{{- define "down" -}}
+🔴 <b>DOWN</b> · {{.Name}}
+{{.URL}}
+Since: {{.StartedAt}}
+Reason: {{.Reason}}
+Failed checks: {{.ConsecutiveFailures}}
+{{- end -}}
+
+{{- define "up" -}}
+🟢 <b>UP</b> · {{.Name}}
+{{.URL}}
+Recovered: {{.ResolvedAt}}
+Downtime: {{.Downtime}}
+{{- end -}}
+
+{{- define "flapping_start" -}}
+🟠 <b>FLAPPING</b> · {{.Name}}
+{{.URL}}
+State changed {{.Transitions}} times in {{.FlapWindow}}. Notifications for this site are paused until it is stable for {{.FlapWindow}}.
+Current status: {{.Status}}
+{{- end -}}
+
+{{- define "flapping_end" -}}
+🔵 <b>STABLE</b> · {{.Name}}
+{{.URL}}
+No state changes for {{.FlapWindow}}. Notifications resumed.
+Current status: {{.Status}}
+{{- end -}}
