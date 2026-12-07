@@ -181,11 +181,11 @@ of them before the affected task starts.
   flag (CLI) or `UPWATCH_CONFIG_FILE`; a missing explicit file is an error. All errors are `*config.Error` so the CLI
   can map them to exit code 2.
 - **Definition of done:**
-  - [ ] FR-31 AC4 table test passes for `WORKER_COUNT` (int), `HTTP_ADDR` (string), `MIGRATE_ON_START` (bool), `SCHEDULER_TICK` (duration): env > YAML > default.
-  - [ ] Unknown YAML key → error whose message contains the key name (AC2).
-  - [ ] Missing explicit file → `*config.Error` (AC1); `UPWATCH_CONFIG_FILE` is honored.
-  - [ ] Unparsable env/YAML values produce errors naming the key.
-  - [ ] Tests use the injected `LookupEnv` (no global env mutation), run with `t.Parallel()`.
+  - [x] FR-31 AC4 table test passes for `WORKER_COUNT` (int), `HTTP_ADDR` (string), `MIGRATE_ON_START` (bool), `SCHEDULER_TICK` (duration): env > YAML > default.
+  - [x] Unknown YAML key → error whose message contains the key name (AC2).
+  - [x] Missing explicit file → `*config.Error` (AC1); `UPWATCH_CONFIG_FILE` is honored.
+  - [x] Unparsable env/YAML values produce errors naming the key.
+  - [x] Tests use the injected `LookupEnv` (no global env mutation), run with `t.Parallel()`.
 - **Verification:** `go test -race ./internal/config/...`
 - **Commit message:** `feat(config): load configuration from defaults, YAML and environment`
 
