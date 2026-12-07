@@ -84,14 +84,18 @@ func e2eConfig() config.Config {
 // service is one running instance of the application.
 type service struct {
 	api  *apiClient
+	addr string // host:port the HTTP server is bound to
 	logs *syncBuffer
+	// stop cancels the run context and waits up to stopTimeout for app.Run
+	// to return, then returns its result. Later calls return the same result.
+	stop func() error
 }
 
 // startApp resets the database, runs app.Run in a goroutine with the common
-// e2e configuration (changed by mutate when it is not nil), waits until the
-// service is started and registers a cleanup that cancels it and waits for
-// Run to return. The service's logs are printed when the test fails.
-func startApp(t *testing.T, mutate func(*config.Config)) *service {
+// e2e configuration (changed by mutate when it is not nil) and opts, waits
+// until the service is started and registers a cleanup that stops it. The
+// service's logs are printed when the test fails.
+func startApp(t *testing.T, mutate func(*config.Config), opts ...app.Option) *service {
 	t.Helper()
 	testDB.Reset(t)
 
@@ -104,20 +108,24 @@ func startApp(t *testing.T, mutate func(*config.Config)) *service {
 	addrs := make(chan net.Addr, 1)
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	errc := make(chan error, 1)
-	go func() {
-		errc <- app.Run(ctx, cfg, testInfo, app.WithLogWriter(logs),
-			app.WithStartedHook(func(a net.Addr) { addrs <- a }))
-	}()
+	opts = append([]app.Option{
+		app.WithLogWriter(logs),
+		app.WithStartedHook(func(a net.Addr) { addrs <- a }),
+	}, opts...)
+	go func() { errc <- app.Run(ctx, cfg, testInfo, opts...) }()
 
-	t.Cleanup(func() {
+	stop := sync.OnceValue(func() error {
 		cancel()
 		select {
 		case err := <-errc:
-			if err != nil {
-				t.Errorf("app.Run returned %v after cancel", err)
-			}
+			return err
 		case <-time.After(stopTimeout):
-			t.Errorf("app.Run did not return within %v after cancel", stopTimeout)
+			return fmt.Errorf("app.Run did not return within %v after cancel", stopTimeout)
+		}
+	})
+	t.Cleanup(func() {
+		if err := stop(); err != nil {
+			t.Errorf("stopping the service: %v", err)
 		}
 		if t.Failed() {
 			t.Logf("service logs:\n%s", logs.String())
@@ -126,7 +134,12 @@ func startApp(t *testing.T, mutate func(*config.Config)) *service {
 
 	select {
 	case a := <-addrs:
-		return &service{api: &apiClient{t: t, base: "http://" + a.String()}, logs: logs}
+		return &service{
+			api:  &apiClient{t: t, base: "http://" + a.String()},
+			addr: a.String(),
+			logs: logs,
+			stop: stop,
+		}
 	case err := <-errc:
 		errc <- err // let the cleanup see the same result
 		t.Fatalf("app.Run returned before start: %v", err)
