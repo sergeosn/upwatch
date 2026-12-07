@@ -1024,8 +1024,8 @@ of them before the affected task starts.
   No row → wait poll interval; store error → log ERROR, wait, continue. Logs per NFR-11 (INFO sent, WARN retry, ERROR
   failed). Stops after the current send when `ctx` is done.
 - **Definition of done:**
-  - [ ] `synctest` + fake outbox + fake notifier: FR-21 AC5 order 1,2,3 when the 1st fails twice; AC3 permanent failure continues with next; AC4 attempts and age expiry; AC2 429 delay.
-  - [ ] NFR-5 simulation: notifier fails for 10 fake minutes, then succeeds → every message delivered ≤ 6 fake minutes after recovery.
+  - [x] `synctest` + fake outbox + fake notifier: FR-21 AC5 order 1,2,3 when the 1st fails twice; AC3 permanent failure continues with next; AC4 attempts and age expiry; AC2 429 delay.
+  - [x] NFR-5 simulation: notifier fails for 10 fake minutes, then succeeds → every message delivered ≤ 6 fake minutes after recovery.
 - **Verification:** `go test -race -cover ./internal/notify/...`
 - **Commit message:** `feat(notify): deliver outbox notifications in strict FIFO order`
 
