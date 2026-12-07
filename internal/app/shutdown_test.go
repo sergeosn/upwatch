@@ -417,9 +417,12 @@ func TestShutdownStuckRetention(t *testing.T) {
 		if elapsed := time.Since(start); elapsed != timeout {
 			t.Errorf("shutdown took %v, want %v", elapsed, timeout)
 		}
-		got := rec.list()
+		// Past the deadline the dispatcher is stopped but not waited for:
+		// "dispatcher done" may be recorded before or after the store closes,
+		// so it is left out of the order check.
+		got := slices.DeleteFunc(rec.list(), func(s string) bool { return s == "dispatcher done" })
 		if !slices.Contains(got, "stop dispatcher") || got[len(got)-1] != "store closed" {
-			t.Errorf("steps = %q, want the dispatcher stopped and the store closed last", got)
+			t.Errorf("steps = %q, want the dispatcher stopped and then the store closed last", got)
 		}
 		if out := logs.String(); !strings.Contains(out, `"msg":"retention job did not stop before the shutdown deadline"`) {
 			t.Errorf("stuck retention not logged:\n%s", out)

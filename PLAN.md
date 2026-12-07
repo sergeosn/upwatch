@@ -1214,7 +1214,7 @@ of them before the affected task starts.
   tick, no checks stored; after restart: checks resume within 10 s, `/readyz` = 200. Fix any loop that exits or
   spams logs.
 - **Definition of done:**
-  - [ ] Test passes 3 times in a row; any code fixes are covered by it.
+  - [x] Test passes 3 times in a row; any code fixes are covered by it.
 - **Verification:** `go test -race -tags integration -count=3 -run Outage ./internal/app/... -v`
 - **Commit message:** `test(app): verify recovery from a database outage`
 
