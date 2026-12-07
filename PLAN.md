@@ -138,10 +138,10 @@ of them before the affected task starts.
   that need them. `internal/clock` defines `Clock interface{ Now() time.Time }`, `Real()` (UTC, truncated to
   microseconds) and a goroutine-safe `Fake` (`NewFake(t)`, `Set`, `Advance`).
 - **Definition of done:**
-  - [ ] `domain` imports only the standard library.
-  - [ ] `Status.Valid` and `ErrorKind.Valid` table tests cover every value plus an invalid one.
-  - [ ] `clock.Real().Now()` is UTC with zero sub-microsecond part (test).
-  - [ ] `Fake` is safe under `-race` with concurrent `Now`/`Advance` (test).
+  - [x] `domain` imports only the standard library.
+  - [x] `Status.Valid` and `ErrorKind.Valid` table tests cover every value plus an invalid one.
+  - [x] `clock.Real().Now()` is UTC with zero sub-microsecond part (test).
+  - [x] `Fake` is safe under `-race` with concurrent `Now`/`Advance` (test).
 - **Verification:** `go test -race ./internal/domain/... ./internal/clock/...`; `go list -f '{{.Imports}}' ./internal/domain` shows only std packages
 - **Commit message:** `feat(domain): add core domain types, sentinel errors and clock`
 
