@@ -234,7 +234,7 @@ func (s *Store) UpdateSite(ctx context.Context, id int64, u domain.SiteUpdate, n
 	if !isEmptyUpdate(u) {
 		next := applySiteUpdate(cur, u, now)
 		if cur.Enabled && !next.Enabled {
-			if err := closeOpenIncident(ctx, tx, id, now, domain.CloseReasonPaused); err != nil {
+			if _, err := closeOpenIncident(ctx, tx, id, now, domain.CloseReasonPaused); err != nil {
 				return domain.Site{}, fmt.Errorf("update site %d: %w", id, err)
 			}
 		}

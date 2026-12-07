@@ -970,9 +970,9 @@ of them before the affected task starts.
     `monitor.Policy`, passes `flapWindow` to the processor, and injects `notify.Render`. e2e common config sets
     `FLAP_THRESHOLD=0`.
 - **Definition of done:**
-  - [ ] Integration: `unknown → down` creates one `down` row; `unknown → up` creates none; renaming the site after enqueue leaves `message` unchanged (FR-19 AC2).
-  - [ ] Integration: 4 transitions within the window produce `flapping_start` instead of the 4th transition message.
-  - [ ] Validation tests incl. `FLAP_THRESHOLD=1` rejected; examples test passes; `make test-e2e` still green.
+  - [x] Integration: `unknown → down` creates one `down` row; `unknown → up` creates none; renaming the site after enqueue leaves `message` unchanged (FR-19 AC2).
+  - [x] Integration: 4 transitions within the window produce `flapping_start` instead of the 4th transition message.
+  - [x] Validation tests incl. `FLAP_THRESHOLD=1` rejected; examples test passes; `make test-e2e` still green.
 - **Verification:** `go test -race -tags integration -run RecordResult ./internal/storage/postgres/...`; `go test -race -cover ./internal/monitor/... ./internal/config/...`; `make test-e2e`
 - **Commit message:** `feat(storage): enqueue notifications in the result transaction`
 

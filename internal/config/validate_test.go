@@ -179,6 +179,18 @@ func TestValidateRules(t *testing.T) {
 		{"RECOVERY_THRESHOLD below", func(c *Config) { c.RecoveryThreshold = 0 }, []string{"RECOVERY_THRESHOLD"}},
 		{"RECOVERY_THRESHOLD above", func(c *Config) { c.RecoveryThreshold = 11 }, []string{"RECOVERY_THRESHOLD"}},
 
+		// FLAP_THRESHOLD: 0 (off) or 2–20. FLAP_WINDOW: 1m–24h.
+		{"FLAP_THRESHOLD off", func(c *Config) { c.FlapThreshold = 0 }, nil},
+		{"FLAP_THRESHOLD min", func(c *Config) { c.FlapThreshold = 2 }, nil},
+		{"FLAP_THRESHOLD max", func(c *Config) { c.FlapThreshold = 20 }, nil},
+		{"FLAP_THRESHOLD one", func(c *Config) { c.FlapThreshold = 1 }, []string{"FLAP_THRESHOLD"}},
+		{"FLAP_THRESHOLD negative", func(c *Config) { c.FlapThreshold = -1 }, []string{"FLAP_THRESHOLD"}},
+		{"FLAP_THRESHOLD above", func(c *Config) { c.FlapThreshold = 21 }, []string{"FLAP_THRESHOLD"}},
+		{"FLAP_WINDOW min", func(c *Config) { c.FlapWindow = time.Minute }, nil},
+		{"FLAP_WINDOW max", func(c *Config) { c.FlapWindow = 24 * time.Hour }, nil},
+		{"FLAP_WINDOW below", func(c *Config) { c.FlapWindow = time.Minute - time.Millisecond }, []string{"FLAP_WINDOW"}},
+		{"FLAP_WINDOW above", func(c *Config) { c.FlapWindow = 24*time.Hour + time.Second }, []string{"FLAP_WINDOW"}},
+
 		// SHUTDOWN_TIMEOUT: 1s–5m.
 		{"SHUTDOWN_TIMEOUT min", func(c *Config) { c.ShutdownTimeout = time.Second }, nil},
 		{"SHUTDOWN_TIMEOUT max", func(c *Config) { c.ShutdownTimeout = 5 * time.Minute }, nil},

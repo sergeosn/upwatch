@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/sergeosn/upwatch/internal/clock"
 	"github.com/sergeosn/upwatch/internal/domain"
 	"github.com/sergeosn/upwatch/internal/monitor"
+	"github.com/sergeosn/upwatch/internal/notify"
 )
 
 // resultTestPolicy is the default Stage 1 policy (SPEC §11).
@@ -507,4 +510,355 @@ func TestRecordResultRollsBackWithIncidentDecision(t *testing.T) {
 		}
 		assertSite(t, "site", mustGetSite(t, s, site.ID), before)
 	})
+}
+
+// newNotifyProcessor returns a monitor.Processor over s with the real message
+// renderer, the way the application wires it.
+func newNotifyProcessor(t *testing.T, s *Store, p monitor.Policy) *monitor.Processor {
+	t.Helper()
+	proc, err := monitor.NewProcessor(monitor.ProcessorConfig{Store: s, Policy: p, Render: notify.Render})
+	if err != nil {
+		t.Fatalf("NewProcessor: %v", err)
+	}
+	return proc
+}
+
+// processAt processes one result (success or failure) of siteID checked at at.
+func processAt(t *testing.T, p *monitor.Processor, siteID int64, at time.Time, success bool) {
+	t.Helper()
+	r := failureResult(siteID, at)
+	if success {
+		r = successResult(siteID, at)
+	}
+	if err := p.Process(t.Context(), r); err != nil {
+		t.Fatalf("Process at %s: %v", at.Format(time.RFC3339), err)
+	}
+}
+
+// processSequence processes one result per entry (true = success), one
+// minute apart starting at start + 1 min, and returns the check times.
+func processSequence(t *testing.T, p *monitor.Processor, siteID int64, start time.Time, seq ...bool) []time.Time {
+	t.Helper()
+	times := make([]time.Time, len(seq))
+	for i, success := range seq {
+		times[i] = start.Add(time.Duration(i+1) * time.Minute)
+		processAt(t, p, siteID, times[i], success)
+	}
+	return times
+}
+
+// readNotifications returns every notification of siteID ordered by id.
+func readNotifications(t *testing.T, conn *pgx.Conn, siteID int64) []domain.Notification {
+	t.Helper()
+	rows, err := conn.Query(t.Context(),
+		`SELECT id, site_id, incident_id, kind, message, state, attempts, next_attempt_at, last_error, created_at, sent_at
+		 FROM notifications WHERE site_id = $1 ORDER BY id`, siteID)
+	if err != nil {
+		t.Fatalf("read notifications: %v", err)
+	}
+	ns, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Notification, error) {
+		var (
+			n           domain.Notification
+			kind, state string
+		)
+		err := row.Scan(&n.ID, &n.SiteID, &n.IncidentID, &kind, &n.Message, &state, &n.Attempts,
+			&n.NextAttemptAt, &n.LastError, &n.CreatedAt, &n.SentAt)
+		n.Kind, n.State = domain.NotificationKind(kind), domain.NotificationState(state)
+		return n, err
+	})
+	if err != nil {
+		t.Fatalf("read notifications: %v", err)
+	}
+	return ns
+}
+
+func countNotifications(t *testing.T, conn *pgx.Conn) int {
+	t.Helper()
+	var n int
+	if err := conn.QueryRow(t.Context(), `SELECT count(*) FROM notifications`).Scan(&n); err != nil {
+		t.Fatalf("count notifications: %v", err)
+	}
+	return n
+}
+
+func mustRender(t *testing.T, kind domain.NotificationKind, d notify.MessageData) string {
+	t.Helper()
+	msg, err := notify.Render(kind, d)
+	if err != nil {
+		t.Fatalf("Render %s: %v", kind, err)
+	}
+	return msg
+}
+
+// assertNotification compares a stored notification with want. CreatedAt and
+// NextAttemptAt are compared as instants.
+func assertNotification(t *testing.T, label string, got, want domain.Notification) {
+	t.Helper()
+	sameID := (got.IncidentID == nil) == (want.IncidentID == nil) &&
+		(got.IncidentID == nil || *got.IncidentID == *want.IncidentID)
+	if got.SiteID != want.SiteID || !sameID || got.Kind != want.Kind || got.Message != want.Message ||
+		got.State != want.State || got.Attempts != want.Attempts || got.LastError != nil || got.SentAt != nil ||
+		!got.CreatedAt.Equal(want.CreatedAt) || !got.NextAttemptAt.Equal(want.NextAttemptAt) {
+		incident := "NULL"
+		if got.IncidentID != nil {
+			incident = fmt.Sprint(*got.IncidentID)
+		}
+		t.Errorf("%s = {site=%d incident=%s kind=%s state=%s attempts=%d next=%s created=%s last_error=%v sent=%v message=%q}, want %+v",
+			label, got.SiteID, incident, got.Kind, got.State, got.Attempts,
+			got.NextAttemptAt.UTC().Format(time.RFC3339Nano), got.CreatedAt.UTC().Format(time.RFC3339Nano),
+			got.LastError, got.SentAt, got.Message, want)
+	}
+}
+
+// FR-19 AC1, AC2, FR-15 AC2: a transition unknown → down enqueues one pending
+// down notification in the result transaction, rendered at enqueue time and
+// linked to the opened incident; unknown → up enqueues none; renaming the
+// site afterwards leaves the stored text unchanged; recovery enqueues an up
+// notification linked to the closed incident with the incident's downtime.
+func TestRecordResultEnqueuesNotifications(t *testing.T) {
+	clk := clock.NewFake(siteTestNow.Add(time.Hour))
+	s := newResultStore(t, clk)
+	conn := rawConn(t)
+	p := newNotifyProcessor(t, s, resultTestPolicy)
+	site := mustCreateSite(t, s, newSite("https://example.com/a", true))
+	quiet := mustCreateSite(t, s, newSite("https://example.com/b", true))
+
+	// unknown → up: no notification (FR-19 AC1).
+	processSequence(t, p, quiet.ID, siteTestNow, true, true)
+	if got := readNotifications(t, conn, quiet.ID); len(got) != 0 {
+		t.Fatalf("unknown → up: %d notifications, want 0", len(got))
+	}
+
+	// unknown → down after 3 failures: one down notification (FR-19 AC1).
+	at := processSequence(t, p, site.ID, siteTestNow, false, false, false)
+	incidents := readIncidents(t, conn, site.ID)
+	if len(incidents) != 1 {
+		t.Fatalf("incidents = %d, want 1", len(incidents))
+	}
+	fail := failureResult(site.ID, at[2])
+	down := domain.Notification{
+		SiteID: site.ID, IncidentID: &incidents[0].ID, Kind: domain.NotificationDown,
+		Message: mustRender(t, domain.NotificationDown, notify.MessageData{
+			Name: site.Name, URL: site.URL, StartedAt: at[0],
+			ErrorKind: fail.ErrorKind, Error: fail.Error, ConsecutiveFailures: 3,
+		}),
+		State: domain.NotificationPending, NextAttemptAt: clk.Now(), CreatedAt: clk.Now(),
+	}
+	got := readNotifications(t, conn, site.ID)
+	if len(got) != 1 {
+		t.Fatalf("unknown → down: %d notifications, want 1", len(got))
+	}
+	assertNotification(t, "down notification", got[0], down)
+
+	// FR-19 AC2: renaming the site does not change the stored text.
+	if _, err := s.UpdateSite(t.Context(), site.ID, domain.SiteUpdate{Name: ptr("renamed")}, clk.Now()); err != nil {
+		t.Fatalf("rename site: %v", err)
+	}
+	got = readNotifications(t, conn, site.ID)
+	if len(got) != 1 {
+		t.Fatalf("after rename: %d notifications, want 1", len(got))
+	}
+	assertNotification(t, "down notification after rename", got[0], down)
+
+	// Staying down: no further notification.
+	clk.Advance(time.Minute)
+	more := processSequence(t, p, site.ID, at[2], false, true, true)
+	got = readNotifications(t, conn, site.ID)
+	if len(got) != 2 {
+		t.Fatalf("after recovery: %d notifications, want 2", len(got))
+	}
+	up := domain.Notification{
+		SiteID: site.ID, IncidentID: &incidents[0].ID, Kind: domain.NotificationUp,
+		Message: mustRender(t, domain.NotificationUp, notify.MessageData{
+			Name: "renamed", URL: site.URL, StartedAt: at[0], ResolvedAt: more[1],
+		}),
+		State: domain.NotificationPending, NextAttemptAt: clk.Now(), CreatedAt: clk.Now(),
+	}
+	assertNotification(t, "up notification", got[1], up)
+	if !strings.Contains(up.Message, "Downtime: 4m0s") {
+		t.Errorf("up message = %q, want the incident downtime 4m0s (first failure → first success)", up.Message)
+	}
+	if n := countNotifications(t, conn); n != 2 {
+		t.Errorf("notifications total = %d, want 2", n)
+	}
+}
+
+// FR-18 AC1–AC3 through the store: the 4th transition inside the window
+// enqueues flapping_start instead of its transition message, transitions
+// while flapping enqueue nothing (incidents are still recorded), and the
+// first check once the status is stable for the window enqueues flapping_end.
+func TestRecordResultFlapping(t *testing.T) {
+	clk := clock.NewFake(siteTestNow.Add(time.Hour))
+	s := newResultStore(t, clk)
+	conn := rawConn(t)
+	window := 30 * time.Minute
+	p := newNotifyProcessor(t, s, monitor.Policy{
+		FailureThreshold: 3, RecoveryThreshold: 2, FlapThreshold: 4, FlapWindow: window,
+	})
+	site := mustCreateSite(t, s, newSite("https://example.com/a", true))
+
+	// unknown → up (not a transition), down, up, down, up (4th transition).
+	at := processSequence(t, p, site.ID, siteTestNow,
+		true, false, false, false, true, true, false, false, false, true, true)
+	kinds := func() []domain.NotificationKind {
+		var out []domain.NotificationKind
+		for _, n := range readNotifications(t, conn, site.ID) {
+			out = append(out, n.Kind)
+		}
+		return out
+	}
+	want := []domain.NotificationKind{
+		domain.NotificationDown, domain.NotificationUp, domain.NotificationDown, domain.NotificationFlappingStart,
+	}
+	if got := kinds(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("notification kinds = %v, want %v", got, want)
+	}
+	ns := readNotifications(t, conn, site.ID)
+	incidents := readIncidents(t, conn, site.ID)
+	if len(incidents) != 2 {
+		t.Fatalf("incidents = %d, want 2", len(incidents))
+	}
+	assertNotification(t, "flapping_start", ns[3], domain.Notification{
+		SiteID: site.ID, IncidentID: &incidents[1].ID, Kind: domain.NotificationFlappingStart,
+		Message: mustRender(t, domain.NotificationFlappingStart, notify.MessageData{
+			Name: site.Name, URL: site.URL, Transitions: 4, FlapWindow: window, Status: domain.StatusUp,
+		}),
+		State: domain.NotificationPending, NextAttemptAt: clk.Now(), CreatedAt: clk.Now(),
+	})
+	if st := mustGetSite(t, s, site.ID); !st.Flapping {
+		t.Fatalf("site flapping = false after flapping_start")
+	}
+
+	// FR-18 AC2: a transition to down while flapping opens an incident silently.
+	down := processSequence(t, p, site.ID, at[len(at)-1], false, false, false)
+	if got := kinds(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("while flapping: notification kinds = %v, want %v", got, want)
+	}
+	if n := len(readIncidents(t, conn, site.ID)); n != 3 {
+		t.Fatalf("while flapping: incidents = %d, want 3", n)
+	}
+
+	// FR-18 AC3: stable just short of the window → still flapping; at the
+	// window → flapping_end with the current status.
+	changed := down[2]
+	processAt(t, p, site.ID, changed.Add(window-time.Minute), false)
+	if got := kinds(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("before the window: notification kinds = %v, want %v", got, want)
+	}
+	processAt(t, p, site.ID, changed.Add(window), false)
+	ns = readNotifications(t, conn, site.ID)
+	if len(ns) != 5 {
+		t.Fatalf("after the window: %d notifications, want 5", len(ns))
+	}
+	assertNotification(t, "flapping_end", ns[4], domain.Notification{
+		SiteID: site.ID, Kind: domain.NotificationFlappingEnd,
+		Message: mustRender(t, domain.NotificationFlappingEnd, notify.MessageData{
+			Name: site.Name, URL: site.URL, FlapWindow: window, Status: domain.StatusDown,
+		}),
+		State: domain.NotificationPending, NextAttemptAt: clk.Now(), CreatedAt: clk.Now(),
+	})
+	if st := mustGetSite(t, s, site.ID); st.Flapping {
+		t.Errorf("site flapping = true after flapping_end")
+	}
+}
+
+// SPEC §6.5: transitions in (t − window, t] are incidents started in the
+// window plus incidents closed as recovered in it, of this site only; with
+// window 0 nothing is counted. The site passed to eval carries the open
+// incident's started_at.
+func TestRecordResultCountsTransitionsInWindow(t *testing.T) {
+	s := newResultStore(t, clock.NewFake(siteTestNow.Add(time.Hour)))
+	conn := rawConn(t)
+	site := mustCreateSite(t, s, newSite("https://example.com/a", true))
+	other := mustCreateSite(t, s, newSite("https://example.com/b", true))
+
+	now := siteTestNow.Add(2 * time.Hour)
+	window := 30 * time.Minute
+	from := now.Add(-window)
+	plant := func(siteID int64, started time.Time, resolved *time.Time, reason *string) {
+		t.Helper()
+		if _, err := conn.Exec(t.Context(),
+			`INSERT INTO incidents (site_id, started_at, resolved_at, cause, close_reason) VALUES ($1, $2, $3, 'other: x', $4)`,
+			siteID, started, resolved, reason); err != nil {
+			t.Fatalf("plant incident: %v", err)
+		}
+	}
+	recovered, paused := ptr(domain.CloseReasonRecovered), ptr(domain.CloseReasonPaused)
+	plant(site.ID, from, ptr(from.Add(time.Minute)), recovered)                        // start excluded, close counted: 1
+	plant(site.ID, now.Add(-10*time.Minute), ptr(now.Add(-5*time.Minute)), paused)     // start counted, paused close not: 1
+	plant(site.ID, now.Add(-2*time.Hour), ptr(now), recovered)                         // close at t counted: 1
+	plant(site.ID, now.Add(-3*time.Hour), ptr(now.Add(time.Microsecond)), recovered)   // close after t: 0
+	plant(site.ID, now.Add(-20*time.Minute), nil, nil)                                 // open, start counted: 1
+	plant(other.ID, now.Add(-time.Minute), ptr(now.Add(-time.Microsecond)), recovered) // other site: 0
+
+	for _, tt := range []struct {
+		window time.Duration
+		want   int
+	}{{window, 4}, {0, 0}} {
+		var (
+			gotN    int
+			gotSite domain.Site
+		)
+		r := failureResult(site.ID, now)
+		applied, err := s.RecordResult(t.Context(), r, tt.window, func(site domain.Site, n int) (monitor.Decision, string) {
+			gotN, gotSite = n, site
+			return monitor.Decision{Next: monitor.SiteState{Status: domain.StatusUnknown, ConsecutiveFailures: 1}}, ""
+		})
+		if err != nil || !applied {
+			t.Fatalf("window %s: RecordResult = (%v, %v), want (true, nil)", tt.window, applied, err)
+		}
+		if gotN != tt.want {
+			t.Errorf("window %s: transitions = %d, want %d", tt.window, gotN, tt.want)
+		}
+		if want := now.Add(-20 * time.Minute); gotSite.OpenIncidentStartedAt == nil || !gotSite.OpenIncidentStartedAt.Equal(want) ||
+			gotSite.OpenIncidentStartedAt.Location() != time.UTC {
+			t.Errorf("window %s: OpenIncidentStartedAt = %v, want %v UTC", tt.window, gotSite.OpenIncidentStartedAt, want)
+		}
+	}
+}
+
+// FR-15 AC2 with a notification: a notification without a message (failed
+// render) or one the database rejects rolls back the check, the site update,
+// the incident change and the notification together.
+func TestRecordResultRollsBackWithNotification(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		message string
+		wantErr string
+	}{
+		{name: "empty message", message: "", wantErr: "without a message"},
+		{name: "message over the limit", message: strings.Repeat("x", 4097), wantErr: "insert notification"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newResultStore(t, clock.NewFake(siteTestNow.Add(time.Hour)))
+			conn := rawConn(t)
+			site := mustCreateSite(t, s, newSite("https://example.com/a", true))
+			recordSequence(t, s, site.ID, siteTestNow, true, false, false)
+			before := mustGetSite(t, s, site.ID)
+			checksBefore, notificationsBefore := countChecks(t, conn), countNotifications(t, conn)
+
+			r := failureResult(site.ID, siteTestNow.Add(10*time.Minute))
+			eval := evaluator(r, new(int))
+			applied, err := s.RecordResult(t.Context(), r, 0, func(site domain.Site, n int) (monitor.Decision, string) {
+				d, _ := eval(site, n)
+				if d.Notification == nil || d.OpenIncident == nil {
+					t.Fatalf("decision = %+v, want a down transition", d)
+				}
+				return d, tt.message
+			})
+			if err == nil || applied || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("RecordResult = (%v, %v), want (false, error containing %q)", applied, err, tt.wantErr)
+			}
+			if n := countChecks(t, conn); n != checksBefore {
+				t.Errorf("checks count = %d, want %d", n, checksBefore)
+			}
+			if n := countIncidents(t, conn); n != 0 {
+				t.Errorf("incidents count = %d, want 0", n)
+			}
+			if n := countNotifications(t, conn); n != notificationsBefore {
+				t.Errorf("notifications count = %d, want %d", n, notificationsBefore)
+			}
+			assertSite(t, "site", mustGetSite(t, s, site.ID), before)
+		})
+	}
 }

@@ -179,6 +179,20 @@ func between[T cmp.Ordered](lo, hi T) rule[T] {
 	}
 }
 
+// zeroOr accepts 0 ("off") and otherwise applies r.
+func zeroOr[T cmp.Ordered](r rule[T]) rule[T] {
+	return func(v T) error {
+		var zero T
+		if v == zero {
+			return nil
+		}
+		if err := r(v); err != nil {
+			return fmt.Errorf("must be 0 (off) or %w", err)
+		}
+		return nil
+	}
+}
+
 func oneOf(allowed ...string) rule[string] {
 	return func(s string) error {
 		for _, a := range allowed {

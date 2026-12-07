@@ -81,6 +81,7 @@ func e2eConfig() config.Config {
 	cfg.CheckRetries = 0
 	cfg.FailureThreshold = 3
 	cfg.RecoveryThreshold = 2
+	cfg.FlapThreshold = 0 // SPEC §13: flapping off except in E2E-5
 	return cfg
 }
 

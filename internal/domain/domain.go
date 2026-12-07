@@ -97,6 +97,12 @@ type Site struct {
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
 	LastCheck            *Check // nil before the first check
+
+	// OpenIncidentStartedAt is started_at of the site's open incident. It is
+	// set only on the site that ResultStore.RecordResult passes to eval, where
+	// the up notification needs it (SPEC §9.3); nil elsewhere and when no
+	// incident is open.
+	OpenIncidentStartedAt *time.Time
 }
 
 // NewSite holds the validated, defaulted fields of a site to create (FR-1).

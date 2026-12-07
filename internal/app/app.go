@@ -16,6 +16,7 @@ import (
 	"github.com/sergeosn/upwatch/internal/config"
 	"github.com/sergeosn/upwatch/internal/httpapi"
 	"github.com/sergeosn/upwatch/internal/monitor"
+	"github.com/sergeosn/upwatch/internal/notify"
 	"github.com/sergeosn/upwatch/internal/scheduler"
 	"github.com/sergeosn/upwatch/internal/storage/postgres"
 	"github.com/sergeosn/upwatch/internal/urlguard"
@@ -181,7 +182,10 @@ func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st s
 		Policy: monitor.Policy{
 			FailureThreshold:  cfg.FailureThreshold,
 			RecoveryThreshold: cfg.RecoveryThreshold,
+			FlapThreshold:     cfg.FlapThreshold,
+			FlapWindow:        cfg.FlapWindow,
 		},
+		Render: notify.Render,
 		Logger: componentLogger(base, componentMonitor),
 	})
 	if err != nil {

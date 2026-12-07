@@ -82,6 +82,8 @@ func TestDefaults(t *testing.T) {
 		CheckMaxBodyBytes:     1048576,
 		FailureThreshold:      3,
 		RecoveryThreshold:     2,
+		FlapThreshold:         4,
+		FlapWindow:            30 * time.Minute,
 		SSRFAllowPrivate:      false,
 		ShutdownTimeout:       30 * time.Second,
 	}
