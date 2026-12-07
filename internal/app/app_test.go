@@ -88,6 +88,14 @@ func (f *fakeStore) UpdateSite(context.Context, int64, domain.SiteUpdate, time.T
 
 func (f *fakeStore) DeleteSite(context.Context, int64) error { return domain.ErrNotFound }
 
+func (f *fakeStore) ListChecks(context.Context, int64, time.Time, time.Time, domain.Page) ([]domain.Check, error) {
+	return nil, domain.ErrNotFound
+}
+
+func (f *fakeStore) ListIncidents(context.Context, int64, *bool, domain.Page) ([]domain.Incident, error) {
+	return nil, domain.ErrNotFound
+}
+
 func (f *fakeStore) Ping(context.Context) error { return nil }
 func (f *fakeStore) Close()                     { f.closed.Store(true) }
 

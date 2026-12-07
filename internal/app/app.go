@@ -37,6 +37,7 @@ type store interface {
 	scheduler.JobSource
 	monitor.ResultStore
 	httpapi.SiteRepository
+	httpapi.HistoryRepository
 	httpapi.Readiness
 	Close()
 }
@@ -208,9 +209,10 @@ func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st s
 
 	httpLogger := componentLogger(base, componentHTTP)
 	handler := httpapi.New(httpapi.Deps{
-		Sites:  st,
-		Clock:  o.clock,
-		Logger: httpLogger,
+		Sites:   st,
+		History: st,
+		Clock:   o.clock,
+		Logger:  httpLogger,
 		Limits: httpapi.Limits{
 			DefaultInterval: cfg.DefaultInterval,
 			MinInterval:     cfg.MinInterval,

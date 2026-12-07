@@ -12,6 +12,9 @@ type Deps struct {
 	// Sites stores sites. When nil, the site endpoints are not registered
 	// (their paths answer 404 route_not_found).
 	Sites SiteRepository
+	// History reads check and incident history. When nil, the history
+	// endpoints are not registered.
+	History HistoryRepository
 	// Clock timestamps created sites. nil uses the system clock.
 	Clock clock.Clock
 	// Logger receives the API's log lines; it should already carry
@@ -36,6 +39,7 @@ type Deps struct {
 // api holds the dependencies shared by every handler.
 type api struct {
 	sites     SiteRepository
+	history   HistoryRepository
 	clock     clock.Clock
 	logger    *slog.Logger
 	limits    Limits
@@ -51,7 +55,7 @@ type api struct {
 // mux's Allow header when the path exists for other methods (SPEC §7.2).
 func New(d Deps) http.Handler {
 	a := &api{
-		sites: d.Sites, clock: d.Clock, logger: d.Logger, limits: d.Limits,
+		sites: d.Sites, history: d.History, clock: d.Clock, logger: d.Logger, limits: d.Limits,
 		hosts:     hostChecker{resolver: d.Resolver, allowPrivate: d.AllowPrivate},
 		readiness: d.Readiness, ready: d.Ready,
 	}
@@ -74,6 +78,9 @@ func (a *api) routes(mux *http.ServeMux) {
 	a.healthRoutes(mux)
 	if a.sites != nil {
 		a.siteRoutes(mux)
+	}
+	if a.history != nil {
+		a.historyRoutes(mux)
 	}
 }
 

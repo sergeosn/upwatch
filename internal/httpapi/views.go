@@ -77,6 +77,36 @@ func newSiteView(s *domain.Site) siteView {
 	}
 }
 
+// incidentView is the incident object of SPEC §7.4.8.
+type incidentView struct {
+	ID              int64   `json:"id"`
+	SiteID          int64   `json:"site_id"`
+	StartedAt       string  `json:"started_at"`
+	ResolvedAt      *string `json:"resolved_at"`
+	DurationSeconds *int64  `json:"duration_seconds"`
+	Cause           string  `json:"cause"`
+	CloseReason     *string `json:"close_reason"`
+}
+
+// newIncidentView maps a stored incident to its JSON view. duration_seconds
+// is floor(resolved_at − started_at) in seconds, null while open (FR-26 AC2).
+func newIncidentView(in *domain.Incident) incidentView {
+	var dur *int64
+	if in.ResolvedAt != nil {
+		d := int64(in.ResolvedAt.Sub(in.StartedAt) / time.Second)
+		dur = &d
+	}
+	return incidentView{
+		ID:              in.ID,
+		SiteID:          in.SiteID,
+		StartedAt:       formatTime(in.StartedAt),
+		ResolvedAt:      formatTimePtr(in.ResolvedAt),
+		DurationSeconds: dur,
+		Cause:           in.Cause,
+		CloseReason:     in.CloseReason,
+	}
+}
+
 // newCheckViewPtr maps a stored check to its JSON view; nil stays nil (null).
 func newCheckViewPtr(c *domain.Check) *checkView {
 	if c == nil {

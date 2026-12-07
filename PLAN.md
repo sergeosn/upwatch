@@ -849,9 +849,9 @@ of them before the affected task starts.
     `GET /api/v1/sites/{id}/incidents` with `open` filter and `duration_seconds = floor(resolved − started)` (null when
     open). Views per §7.4.6 and §7.4.8.
 - **Definition of done:**
-  - [ ] FR-24 AC2: 250 checks, limit 100 (101 requested) → 100/100/50, no duplicates, ties on `checked_at` handled by `id`.
-  - [ ] FR-26 AC3: 7 incidents, limit 3 → 3/3/1; `open=true` returns only open ones.
-  - [ ] Fake-repo handler tests for every query error, defaults, 404, cursor round-trip, and `duration_seconds = 182` for 08:12:00 → 08:15:02.
+  - [x] FR-24 AC2: 250 checks, limit 100 (101 requested) → 100/100/50, no duplicates, ties on `checked_at` handled by `id`.
+  - [x] FR-26 AC3: 7 incidents, limit 3 → 3/3/1; `open=true` returns only open ones.
+  - [x] Fake-repo handler tests for every query error, defaults, 404, cursor round-trip, and `duration_seconds = 182` for 08:12:00 → 08:15:02.
 - **Verification:** `go test -race -tags integration -run 'ListChecks|ListIncidents' ./internal/storage/postgres/...`; `go test -race -cover ./internal/httpapi/...`
 - **Commit message:** `feat(httpapi): add check and incident history with keyset pagination`
 
