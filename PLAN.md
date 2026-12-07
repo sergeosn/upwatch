@@ -734,8 +734,8 @@ of them before the affected task starts.
   `unresolvable_host` field errors. `app` injects `net.DefaultResolver`. E2E-7: with `SSRF_ALLOW_PRIVATE=false`,
   `POST http://127.0.0.1:<port>/` → `422` with field `url`, code `address_blocked`.
 - **Definition of done:**
-  - [ ] Handler tests with a fake resolver for both error codes and the allow-private path.
-  - [ ] E2E-7 passes.
+  - [x] Handler tests with a fake resolver for both error codes and the allow-private path.
+  - [x] E2E-7 passes.
 - **Verification:** `go test -race ./internal/httpapi/...`; `go test -race -tags e2e -run E2E7 ./test/e2e/...`
 - **Commit message:** `feat(httpapi): reject sites whose host resolves to a blocked address`
 

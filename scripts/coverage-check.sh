@@ -133,7 +133,10 @@ if ! grep -v '^mode:' "$merged" | grep -qv '/internal/'; then
 		die "go tool cover -func failed"
 	fi
 	go_total="$(awk '/^total:/ { sub(/%$/, "", $NF); print $NF }' <<<"$func_out")"
-	if awk -v a="$total" -v b="$go_total" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(d > 0.1) }'; then
+	# Both totals are rounded to one decimal, so they may differ by one step
+	# (0.1). Compare in integer tenths: 95.7 - 95.6 is 0.1000000000000085 in
+	# floating point and would otherwise count as a mismatch.
+	if awk -v a="$total" -v b="$go_total" 'BEGIN { d = int(a * 10 + 0.5) - int(b * 10 + 0.5); if (d < 0) d = -d; exit !(d > 1) }'; then
 		die "total mismatch: script ${total}% vs go tool cover ${go_total}%"
 	fi
 	echo "  cross-check: go tool cover -func total = ${go_total}%"

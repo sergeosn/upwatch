@@ -216,8 +216,10 @@ func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st s
 			DefaultTimeout:  cfg.DefaultTimeout,
 			MaxTimeout:      cfg.MaxTimeout,
 		},
-		Readiness: st,
-		Ready:     ready,
+		Resolver:     net.DefaultResolver, // FR-3 registration-time host check
+		AllowPrivate: cfg.SSRFAllowPrivate,
+		Readiness:    st,
+		Ready:        ready,
 	})
 	if len(o.routes) > 0 {
 		mux := http.NewServeMux()

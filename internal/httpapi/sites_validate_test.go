@@ -33,7 +33,7 @@ func fieldCodes(errs []FieldError) []string {
 // FR-1 AC2: omitted fields take their defaults; the URL is normalized (FR-2).
 func TestValidateCreateDefaults(t *testing.T) {
 	t.Parallel()
-	got, errs := validateCreate(createSiteRequest{URL: ptr("HTTPS://Example.COM:8443?a=1#x")}, testLimits)
+	got, errs := validateCreate(t.Context(), createSiteRequest{URL: ptr("HTTPS://Example.COM:8443?a=1#x")}, testLimits, publicHosts())
 	if errs != nil {
 		t.Fatalf("errs = %v, want none", errs)
 	}
@@ -58,7 +58,7 @@ func TestValidateCreateExplicitValues(t *testing.T) {
 		TimeoutSeconds:  ptr(30),
 		Enabled:         ptr(false),
 	}
-	got, errs := validateCreate(req, testLimits)
+	got, errs := validateCreate(t.Context(), req, testLimits, publicHosts())
 	if errs != nil {
 		t.Fatalf("errs = %v, want none", errs)
 	}
@@ -148,7 +148,7 @@ func TestValidateCreateFieldRules(t *testing.T) {
 			if lim == (Limits{}) {
 				lim = testLimits
 			}
-			_, errs := validateCreate(tt.req, lim)
+			_, errs := validateCreate(t.Context(), tt.req, lim, publicHosts())
 			if tt.wantCode == "" {
 				if errs != nil {
 					t.Fatalf("errs = %v, want none", errs)
@@ -178,7 +178,7 @@ func TestValidateCreateMultipleErrorsSorted(t *testing.T) {
 		TimeoutSeconds:  ptr(99),
 		Enabled:         ptr(true),
 	}
-	got, errs := validateCreate(req, testLimits)
+	got, errs := validateCreate(t.Context(), req, testLimits, publicHosts())
 	want := []string{
 		"interval_seconds:" + fieldCodeOutOfRange,
 		"name:" + fieldCodeEmpty,
@@ -196,7 +196,7 @@ func TestValidateCreateMultipleErrorsSorted(t *testing.T) {
 // An invalid url leaves no default name and no extra error for name.
 func TestValidateCreateInvalidURLNoNameError(t *testing.T) {
 	t.Parallel()
-	_, errs := validateCreate(createSiteRequest{URL: ptr("example.com")}, testLimits)
+	_, errs := validateCreate(t.Context(), createSiteRequest{URL: ptr("example.com")}, testLimits, publicHosts())
 	if g := fieldCodes(errs); !reflect.DeepEqual(g, []string{"url:scheme_not_allowed"}) {
 		t.Errorf("errors = %v", g)
 	}

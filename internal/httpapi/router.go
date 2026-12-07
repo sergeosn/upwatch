@@ -19,6 +19,13 @@ type Deps struct {
 	Logger *slog.Logger
 	// Limits holds the interval/timeout bounds and defaults for validation.
 	Limits Limits
+	// Resolver resolves site host names for the registration-time SSRF check
+	// (FR-3); app passes net.DefaultResolver. nil fails closed: every host
+	// name is rejected with unresolvable_host (IP literals are still checked).
+	Resolver Resolver
+	// AllowPrivate is SSRF_ALLOW_PRIVATE: it skips the blocked-address part
+	// of the registration check; resolution failures are still rejected (FR-3 AC4).
+	AllowPrivate bool
 	// Readiness pings the database for /readyz. nil makes /readyz 503.
 	Readiness Readiness
 	// Ready reports whether startup finished and shutdown has not started;
@@ -32,6 +39,7 @@ type api struct {
 	clock     clock.Clock
 	logger    *slog.Logger
 	limits    Limits
+	hosts     hostChecker
 	readiness Readiness
 	ready     func() bool
 }
@@ -44,6 +52,7 @@ type api struct {
 func New(d Deps) http.Handler {
 	a := &api{
 		sites: d.Sites, clock: d.Clock, logger: d.Logger, limits: d.Limits,
+		hosts:     hostChecker{resolver: d.Resolver, allowPrivate: d.AllowPrivate},
 		readiness: d.Readiness, ready: d.Ready,
 	}
 	if a.logger == nil {

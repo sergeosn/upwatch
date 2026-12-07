@@ -9,9 +9,11 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sergeosn/upwatch/internal/clock"
@@ -79,14 +81,84 @@ func (f *fakeSites) ListSites(_ context.Context, fl domain.SiteFilter, p domain.
 	return f.list(fl, p)
 }
 
-// newSitesHandler returns the API handler over repo with a fake clock; logs
-// go to logs.
+// errNoSuchHost is the fake resolver's answer for a host it does not know.
+var errNoSuchHost = errors.New("lookup: no such host")
+
+// fakeResolver answers LookupNetIP from a fixed table; unknown hosts fail
+// with errNoSuchHost. A host listed in hang blocks until ctx is done.
+// Looked-up hosts are recorded.
+type fakeResolver struct {
+	addrs map[string][]string
+	hang  map[string]bool
+
+	mu      sync.Mutex
+	lookups []string
+}
+
+func (f *fakeResolver) LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error) {
+	f.mu.Lock()
+	f.lookups = append(f.lookups, network+" "+host)
+	f.mu.Unlock()
+	if f.hang[host] {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	raw, ok := f.addrs[host]
+	if !ok {
+		return nil, errNoSuchHost
+	}
+	out := make([]netip.Addr, 0, len(raw))
+	for _, a := range raw {
+		out = append(out, netip.MustParseAddr(a))
+	}
+	return out, nil
+}
+
+func (f *fakeResolver) lookupCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.lookups...)
+}
+
+// newFakeResolver knows the public names used by the tests plus names that
+// resolve to blocked, mixed and no addresses.
+func newFakeResolver() *fakeResolver {
+	return &fakeResolver{
+		addrs: map[string][]string{
+			"example.com":     {"93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"},
+			"api.example.com": {"93.184.216.34"},
+			"localhost":       {"127.0.0.1", "::1"},
+			"internal.test":   {"10.0.0.5"},
+			"mixed.test":      {"93.184.216.34", "10.0.0.5"},
+			"mapped.test":     {"::ffff:127.0.0.1"},
+			"empty.test":      {},
+		},
+		hang: map[string]bool{"slow.test": true},
+	}
+}
+
+// publicHosts is the host check used by tests that are not about FR-3: the
+// fake resolver with the guard on.
+func publicHosts() hostChecker {
+	return hostChecker{resolver: newFakeResolver()}
+}
+
+// newSitesHandler returns the API handler over repo with a fake clock and the
+// fake resolver (SSRF guard on); logs go to logs.
 func newSitesHandler(repo SiteRepository, logs *bytes.Buffer) http.Handler {
+	return newSitesHandlerWith(repo, logs, newFakeResolver(), false)
+}
+
+// newSitesHandlerWith is newSitesHandler with an explicit resolver and
+// SSRF_ALLOW_PRIVATE value.
+func newSitesHandlerWith(repo SiteRepository, logs *bytes.Buffer, r Resolver, allowPrivate bool) http.Handler {
 	return New(Deps{
-		Sites:  repo,
-		Clock:  clock.NewFake(testNow),
-		Logger: slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		Limits: testLimits,
+		Sites:        repo,
+		Clock:        clock.NewFake(testNow),
+		Logger:       slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Limits:       testLimits,
+		Resolver:     r,
+		AllowPrivate: allowPrivate,
 	})
 }
 
@@ -275,6 +347,198 @@ func TestCreateSiteRepositoryFailure(t *testing.T) {
 	var logs bytes.Buffer
 	rec := serve(newSitesHandler(repo, &logs), http.MethodPost, "/api/v1/sites", `{"url":"https://example.com"}`)
 	assertInternalError(t, rec, &logs)
+}
+
+// urlFieldError returns the code and message of the single field error of a
+// 422 response, failing unless it is exactly one error on field url.
+func urlFieldError(t *testing.T, rec *httptest.ResponseRecorder) (code, msg string) {
+	t.Helper()
+	m := assertProblem(t, rec, http.StatusUnprocessableEntity, CodeValidationFailed)
+	errs, _ := m["errors"].([]any)
+	if len(errs) != 1 {
+		t.Fatalf("errors = %v, want exactly one url error", m["errors"])
+	}
+	fe, _ := errs[0].(map[string]any)
+	if fe["field"] != "url" {
+		t.Fatalf("field = %v, want url", fe["field"])
+	}
+	code, _ = fe["code"].(string)
+	msg, _ = fe["message"].(string)
+	return code, msg
+}
+
+// FR-3 AC1–AC3: with the guard on, a URL whose host is or resolves to a
+// blocked address is rejected with address_blocked, and one whose host does
+// not resolve with unresolvable_host. The repository is never reached.
+func TestCreateSiteSSRFGuard(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		url         string
+		wantCode    string
+		wantMessage string // substring
+		wantLookup  string // "" = no resolution expected
+	}{
+		// AC3: the named hosts of the spec.
+		{name: "localhost", url: "http://localhost/", wantCode: "address_blocked", wantMessage: "127.0.0.1", wantLookup: "ip localhost"},
+		{name: "IPv4 loopback", url: "http://127.0.0.1:8080/", wantCode: "address_blocked", wantMessage: "127.0.0.1"},
+		{name: "IPv6 loopback", url: "http://[::1]/", wantCode: "address_blocked", wantMessage: "::1"},
+		{name: "metadata", url: "http://169.254.169.254/latest/", wantCode: "address_blocked", wantMessage: "169.254.169.254"},
+		{name: "private", url: "https://10.0.0.1/", wantCode: "address_blocked", wantMessage: "10.0.0.1"},
+		{name: "IPv4-mapped loopback", url: "http://[::ffff:127.0.0.1]/", wantCode: "address_blocked", wantMessage: "127.0.0.1"},
+		{name: "unspecified", url: "http://0.0.0.0/", wantCode: "address_blocked", wantMessage: "0.0.0.0"},
+		// AC2: names.
+		{name: "name to private", url: "https://internal.test/", wantCode: "address_blocked", wantMessage: "10.0.0.5", wantLookup: "ip internal.test"},
+		{name: "any address blocked", url: "https://mixed.test/", wantCode: "address_blocked", wantMessage: "10.0.0.5", wantLookup: "ip mixed.test"},
+		{name: "name to mapped loopback", url: "https://mapped.test/", wantCode: "address_blocked", wantMessage: "127.0.0.1", wantLookup: "ip mapped.test"},
+		{name: "unknown name", url: "https://nowhere.test/", wantCode: "unresolvable_host", wantLookup: "ip nowhere.test"},
+		{name: "no addresses", url: "https://empty.test/", wantCode: "unresolvable_host", wantLookup: "ip empty.test"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			repo := &fakeSites{}
+			res := newFakeResolver()
+			var logs bytes.Buffer
+			rec := serve(newSitesHandlerWith(repo, &logs, res, false), http.MethodPost, "/api/v1/sites",
+				`{"url":"`+tt.url+`"}`)
+			code, msg := urlFieldError(t, rec)
+			if code != tt.wantCode {
+				t.Errorf("code = %q, want %q", code, tt.wantCode)
+			}
+			if !strings.Contains(msg, tt.wantMessage) {
+				t.Errorf("message = %q, want it to contain %q", msg, tt.wantMessage)
+			}
+			var wantLookups []string
+			if tt.wantLookup != "" {
+				wantLookups = []string{tt.wantLookup}
+			}
+			if got := res.lookupCalls(); strings.Join(got, ",") != strings.Join(wantLookups, ",") {
+				t.Errorf("lookups = %v, want %v", got, wantLookups)
+			}
+			if len(repo.createCalls) != 0 {
+				t.Errorf("CreateSite called for a rejected URL")
+			}
+		})
+	}
+}
+
+// FR-3 AC2: resolution is bounded by a 3 s timeout, after which the host is
+// unresolvable. The fake blocks until the check's deadline; synctest's fake
+// clock makes that instant and lets the test assert the exact bound.
+func TestCreateSiteResolveTimeout(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var logs bytes.Buffer
+		start := time.Now()
+		rec := serve(newSitesHandlerWith(&fakeSites{}, &logs, newFakeResolver(), false), http.MethodPost,
+			"/api/v1/sites", `{"url":"https://slow.test/"}`)
+		if code, _ := urlFieldError(t, rec); code != "unresolvable_host" {
+			t.Errorf("code = %q, want unresolvable_host", code)
+		}
+		if d := time.Since(start); d != 3*time.Second {
+			t.Errorf("resolution gave up after %v, want 3s", d)
+		}
+	})
+}
+
+// FR-3 AC4: with SSRF_ALLOW_PRIVATE the blocking is skipped, but a host that
+// does not resolve is still rejected.
+func TestCreateSiteAllowPrivate(t *testing.T) {
+	t.Parallel()
+	for _, u := range []string{"http://127.0.0.1:8080/", "http://localhost/", "https://mixed.test/", "http://[::1]/"} {
+		t.Run("accepts "+u, func(t *testing.T) {
+			t.Parallel()
+			repo := &fakeSites{create: func(ns domain.NewSite) (domain.Site, error) { return storedSite(1, ns), nil }}
+			var logs bytes.Buffer
+			rec := serve(newSitesHandlerWith(repo, &logs, newFakeResolver(), true), http.MethodPost,
+				"/api/v1/sites", `{"url":"`+u+`"}`)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("status = %d, want 201 (body %s)", rec.Code, rec.Body.String())
+			}
+			if len(repo.createCalls) != 1 {
+				t.Errorf("CreateSite calls = %d, want 1", len(repo.createCalls))
+			}
+		})
+	}
+	for _, u := range []string{"https://nowhere.test/", "https://empty.test/"} {
+		t.Run("rejects "+u, func(t *testing.T) {
+			t.Parallel()
+			repo := &fakeSites{}
+			var logs bytes.Buffer
+			rec := serve(newSitesHandlerWith(repo, &logs, newFakeResolver(), true), http.MethodPost,
+				"/api/v1/sites", `{"url":"`+u+`"}`)
+			if code, _ := urlFieldError(t, rec); code != "unresolvable_host" {
+				t.Errorf("code = %q, want unresolvable_host", code)
+			}
+			if len(repo.createCalls) != 0 {
+				t.Errorf("CreateSite called for a rejected URL")
+			}
+		})
+	}
+}
+
+// Without a Resolver the check fails closed: host names are unresolvable,
+// public IP literals still pass and blocked ones are still rejected.
+func TestCreateSiteNilResolverFailsClosed(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		url        string
+		wantStatus int
+		wantCode   string
+	}{
+		{url: "https://example.com/", wantStatus: http.StatusUnprocessableEntity, wantCode: "unresolvable_host"},
+		{url: "https://93.184.216.34/", wantStatus: http.StatusCreated},
+		{url: "https://10.0.0.1/", wantStatus: http.StatusUnprocessableEntity, wantCode: "address_blocked"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.url, func(t *testing.T) {
+			t.Parallel()
+			repo := &fakeSites{create: func(ns domain.NewSite) (domain.Site, error) { return storedSite(1, ns), nil }}
+			var logs bytes.Buffer
+			rec := serve(newSitesHandlerWith(repo, &logs, nil, false), http.MethodPost,
+				"/api/v1/sites", `{"url":"`+tt.url+`"}`)
+			if tt.wantStatus == http.StatusCreated {
+				if rec.Code != http.StatusCreated {
+					t.Fatalf("status = %d, want 201 (body %s)", rec.Code, rec.Body.String())
+				}
+				return
+			}
+			if code, _ := urlFieldError(t, rec); code != tt.wantCode {
+				t.Errorf("code = %q, want %q", code, tt.wantCode)
+			}
+		})
+	}
+}
+
+// SPEC §7.2: the url host error is reported together with the other field
+// errors, and no resolution happens for a URL that does not normalize.
+func TestCreateSiteHostErrorWithOtherErrors(t *testing.T) {
+	t.Parallel()
+	res := newFakeResolver()
+	var logs bytes.Buffer
+	h := newSitesHandlerWith(&fakeSites{}, &logs, res, false)
+
+	rec := serve(h, http.MethodPost, "/api/v1/sites", `{"url":"http://10.0.0.1/","name":"  ","interval_seconds":5}`)
+	m := assertProblem(t, rec, http.StatusUnprocessableEntity, CodeValidationFailed)
+	var got []string
+	errs, _ := m["errors"].([]any)
+	for _, e := range errs {
+		fe, _ := e.(map[string]any)
+		got = append(got, fmt.Sprint(fe["field"], ":", fe["code"]))
+	}
+	want := []string{"interval_seconds:out_of_range", "name:empty", "url:address_blocked"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("errors = %v, want %v", got, want)
+	}
+
+	rec = serve(h, http.MethodPost, "/api/v1/sites", `{"url":"ftp://localhost/"}`)
+	if code, _ := urlFieldError(t, rec); code != "scheme_not_allowed" {
+		t.Errorf("code = %q, want scheme_not_allowed", code)
+	}
+	if calls := res.lookupCalls(); len(calls) != 0 {
+		t.Errorf("lookups = %v, want none for URLs that are blocked literals or do not normalize", calls)
+	}
 }
 
 // FR-5 AC2: an existing site → 200 with last_check null before the first

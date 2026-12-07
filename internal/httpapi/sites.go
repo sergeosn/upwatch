@@ -50,7 +50,7 @@ func (a *api) createSite(w http.ResponseWriter, r *http.Request) {
 	if !a.decode(w, r, &req) {
 		return
 	}
-	ns, errs := validateCreate(req, a.limits)
+	ns, errs := validateCreate(r.Context(), req, a.limits, a.hosts)
 	if len(errs) > 0 {
 		a.writeProblem(w, r, validationProblem(errs))
 		return

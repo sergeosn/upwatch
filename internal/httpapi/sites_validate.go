@@ -1,7 +1,10 @@
 package httpapi
 
 import (
+	"context"
 	"fmt"
+	"net/netip"
+	"net/url"
 	"strings"
 	"time"
 	"unicode"
@@ -39,6 +42,33 @@ type Limits struct {
 	RetryDelay time.Duration // CHECK_RETRY_DELAY
 }
 
+// Resolver resolves host names for the registration-time SSRF check (SPEC
+// §5.2, FR-3). It is satisfied by *net.Resolver and faked in tests.
+type Resolver interface {
+	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
+}
+
+// hostChecker applies the registration-time SSRF check of FR-3 to the host
+// of a normalized URL.
+type hostChecker struct {
+	resolver     Resolver
+	allowPrivate bool
+}
+
+// check returns the url field error for the host of normalized, or nil when
+// the host is acceptable. normalized must come from urlguard.Normalize.
+func (h hostChecker) check(ctx context.Context, normalized string) *FieldError {
+	u, err := url.Parse(normalized)
+	if err != nil { // unreachable for Normalize output; fail closed anyway
+		return &FieldError{Field: "url", Code: urlguard.CodeInvalidURL, Message: "is not a valid URL"}
+	}
+	// Hostname strips IPv6 brackets and the port, as CheckHost expects.
+	if herr := urlguard.CheckHost(ctx, h.resolver, u.Hostname(), h.allowPrivate); herr != nil {
+		return &FieldError{Field: "url", Code: herr.Code, Message: herr.Message}
+	}
+	return nil
+}
+
 // createSiteRequest is the body of POST /api/v1/sites (SPEC §7.4.2). Pointer
 // fields distinguish an absent key from a zero value.
 type createSiteRequest struct {
@@ -50,9 +80,10 @@ type createSiteRequest struct {
 }
 
 // validateCreate validates req against lim and fills in defaults (FR-1 AC2,
-// FR-2, SPEC §7.4.2). All field errors are collected, sorted by field name;
-// the returned site is meaningful only when there are none.
-func validateCreate(req createSiteRequest, lim Limits) (domain.NewSite, []FieldError) {
+// FR-2, SPEC §7.4.2). A URL that normalizes is then checked by hosts (FR-3),
+// which may resolve its host name. All field errors are collected, sorted by
+// field name; the returned site is meaningful only when there are none.
+func validateCreate(ctx context.Context, req createSiteRequest, lim Limits, hosts hostChecker) (domain.NewSite, []FieldError) {
 	var errs []FieldError
 
 	rawURL := ""
@@ -62,6 +93,8 @@ func validateCreate(req createSiteRequest, lim Limits) (domain.NewSite, []FieldE
 	normalized, uerr := urlguard.Normalize(rawURL)
 	if uerr != nil {
 		errs = append(errs, FieldError{Field: "url", Code: uerr.Code, Message: uerr.Message})
+	} else if fe := hosts.check(ctx, normalized); fe != nil {
+		errs = append(errs, *fe)
 	}
 
 	name := ""
