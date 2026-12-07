@@ -1110,8 +1110,8 @@ of them before the affected task starts.
   Pre-initialise label combinations that tests expect (e.g. `checks_total` for every `error_kind`) only where the spec
   implies them. `Handler()` returns `promhttp.HandlerFor(reg, …)`.
 - **Definition of done:**
-  - [ ] Test gathers the registry and asserts each name and type (`mf.GetType().String()`, S-6) and label names.
-  - [ ] No new direct dependency except `client_golang`.
+  - [x] Test gathers the registry and asserts each name and type (`mf.GetType().String()`, S-6) and label names.
+  - [x] No new direct dependency except `client_golang`.
 - **Verification:** `go test -race ./internal/metrics/...`
 - **Commit message:** `feat(metrics): define Prometheus metrics in a custom registry`
 
