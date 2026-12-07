@@ -1125,8 +1125,8 @@ of them before the affected task starts.
   scrape time with a 2 s timeout; on error it emits nothing for that scrape and logs WARN. `site_up` only for enabled
   sites with status ≠ unknown. `postgres` implements the queries and `PoolStat` from `pgxpool.Stat()`.
 - **Definition of done:**
-  - [ ] Unit test with fake source: values and labels; error → no samples + WARN.
-  - [ ] Integration test: deleted site disappears from `site_up` on the next gather.
+  - [x] Unit test with fake source: values and labels; error → no samples + WARN.
+  - [x] Integration test: deleted site disappears from `site_up` on the next gather.
 - **Verification:** `go test -race ./internal/metrics/...`; `go test -race -tags integration -run Stats ./internal/storage/postgres/...`
 - **Commit message:** `feat(metrics): collect site and pool gauges from the database at scrape time`
 
