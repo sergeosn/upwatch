@@ -570,9 +570,9 @@ of them before the affected task starts.
   testcontainers): start `Run`, wait for `/readyz` 200, cancel, assert `nil` returned within the timeout and logs
   `shutting down` → `stopped`.
 - **Definition of done:**
-  - [ ] Integration test above passes and contributes `internal/app` coverage.
-  - [ ] Unit test with fakes: steps run in order; a hung in-flight check is cancelled at deadline−1 s; `Run` returns `ErrShutdownTimeout` only when the deadline is exceeded.
-  - [ ] `/readyz` returns 503 right after cancellation (checked in the integration test).
+  - [x] Integration test above passes and contributes `internal/app` coverage.
+  - [x] Unit test with fakes: steps run in order; a hung in-flight check is cancelled at deadline−1 s; `Run` returns `ErrShutdownTimeout` only when the deadline is exceeded.
+  - [x] `/readyz` returns 503 right after cancellation (checked in the integration test).
 - **Verification:** `go test -race ./internal/app/...`; `go test -race -tags integration ./internal/app/...`
 - **Commit message:** `feat(app): add ordered graceful shutdown with a single deadline`
 

@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/sergeosn/upwatch/internal/checker"
 	"github.com/sergeosn/upwatch/internal/config"
@@ -44,9 +43,11 @@ type store interface {
 var _ store = (*postgres.Store)(nil)
 
 // Run starts the service as described in SPEC §12.1 and blocks until ctx is
-// done or a component fails. It returns nil after a shutdown caused by ctx,
-// and an error when startup or a component failed. Errors and log lines never
-// contain the database password (NFR-9).
+// done or a component fails, then shuts down in the order of SPEC §12.2
+// within cfg.ShutdownTimeout. It returns nil after a timely shutdown caused
+// by ctx, an error wrapping ErrShutdownTimeout when the deadline was
+// exceeded, and a wrapped error when startup or a component failed. Errors
+// and log lines never contain the database password (NFR-9).
 func Run(ctx context.Context, cfg config.Config, info BuildInfo, opts ...Option) error {
 	o := defaultOptions()
 	for _, opt := range opts {
@@ -68,7 +69,8 @@ func Run(ctx context.Context, cfg config.Config, info BuildInfo, opts ...Option)
 		logger.ErrorContext(ctx, "connecting to the database failed", slog.String("error", err.Error()))
 		return fmt.Errorf("app: %w", err)
 	}
-	defer st.Close()
+	closeStore := sync.OnceFunc(st.Close) // closed by the shutdown, or on a startup error
+	defer closeStore()
 
 	// Step 4: migrations.
 	if cfg.MigrateOnStart {
@@ -96,18 +98,26 @@ func Run(ctx context.Context, cfg config.Config, info BuildInfo, opts ...Option)
 		return fmt.Errorf("app: listen on %s: %w", cfg.HTTPAddr, err)
 	}
 
+	// A failing component cancels runCtx with its error, which starts the
+	// shutdown just like the caller's cancellation (SPEC §12.3).
 	runCtx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 
-	var wg sync.WaitGroup
+	// The scheduler gets its own context so the shutdown decides when it
+	// stops (SPEC §12.2 step 2).
+	schedCtx, stopScheduler := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopScheduler()
+
+	var schedWG, serverWG sync.WaitGroup
 	c.pool.Start()
-	wg.Go(func() {
-		if err := c.scheduler.Run(runCtx); err != nil {
-			logger.ErrorContext(runCtx, "scheduler stopped with an error", slog.String("error", err.Error()))
+	schedWG.Go(func() {
+		if err := c.scheduler.Run(schedCtx); err != nil {
+			logger.ErrorContext(schedCtx, "scheduler stopped with an error", slog.String("error", err.Error()))
 		}
 	})
-	wg.Go(func() {
+	serverWG.Go(func() {
 		if err := c.server.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+			logger.ErrorContext(runCtx, "HTTP server failed", slog.String("error", err.Error()))
 			stop(fmt.Errorf("http server: %w", err))
 		}
 	})
@@ -120,15 +130,22 @@ func Run(ctx context.Context, cfg config.Config, info BuildInfo, opts ...Option)
 	}
 
 	<-runCtx.Done()
-	ready.Store(false)
-	logger.InfoContext(ctx, "shutting down")
-	shutdownErr := shutdown(ctx, cfg.ShutdownTimeout, c, &wg, logger)
-	logger.InfoContext(ctx, "stopped")
-
+	var cause error
 	if ctx.Err() == nil { // stopped by a failing component, not by the caller
-		return fmt.Errorf("app: %w", context.Cause(runCtx))
+		cause = context.Cause(runCtx)
 	}
-	return shutdownErr
+	shutdownErr := shutdownSteps{
+		timeout:       cfg.ShutdownTimeout,
+		logger:        logger,
+		markNotReady:  func() { ready.Store(false) },
+		stopScheduler: stopScheduler,
+		waitScheduler: schedWG.Wait,
+		pool:          c.pool,
+		server:        c.server,
+		waitServer:    serverWG.Wait,
+		closeStore:    closeStore,
+	}.run(ctx)
+	return joinShutdown(cause, shutdownErr)
 }
 
 // components are the long-running parts built in SPEC §12.1 step 5.
@@ -215,40 +232,6 @@ func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st s
 			ErrorLog:          slog.NewLogLogger(httpLogger.Handler(), slog.LevelError),
 		},
 	}, nil
-}
-
-// shutdown is the minimal stop sequence used until the ordered shutdown of
-// SPEC §12.2 arrives (T-26): the scheduler stops on its own when runCtx is
-// done (closing the pool and releasing unstarted jobs); then the HTTP server
-// is shut down and in-flight checks are awaited, all within timeout. Checks
-// still running at the deadline are cancelled.
-func shutdown(ctx context.Context, timeout time.Duration, c components, wg *sync.WaitGroup, logger *slog.Logger) error {
-	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
-	defer cancel()
-
-	var errs []error
-	if err := c.server.Shutdown(sctx); err != nil {
-		errs = append(errs, fmt.Errorf("shut down http server: %w", err))
-	}
-
-	done := make(chan struct{})
-	go func() {
-		wg.Wait()     // scheduler has closed the pool; server has returned
-		c.pool.Wait() // in-flight checks finished
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-sctx.Done():
-		logger.ErrorContext(ctx, "shutdown deadline exceeded, cancelling in-flight checks")
-		c.pool.CancelInFlight()
-		<-done
-		errs = append(errs, fmt.Errorf("shutdown: %w", sctx.Err()))
-	}
-	if err := errors.Join(errs...); err != nil {
-		return fmt.Errorf("app: %w", err)
-	}
-	return nil
 }
 
 // migrate applies pending migrations (FR-32 AC1) and logs goose's report one
