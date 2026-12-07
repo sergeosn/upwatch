@@ -62,8 +62,9 @@ func (b *syncBuffer) linesWithMsg(t *testing.T, msg string) []map[string]any {
 // middlewareAPI returns an api logging JSON to logs, with a fake clock.
 func middlewareAPI(logs *syncBuffer, clk clock.Clock) *api {
 	return &api{
-		logger: slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		clock:  clk,
+		logger:  slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		clock:   clk,
+		metrics: Metrics{}.withDefaults(),
 	}
 }
 

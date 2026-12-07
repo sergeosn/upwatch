@@ -6,10 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -405,4 +407,147 @@ func deref(s *string) string {
 		return "<nil>"
 	}
 	return *s
+}
+
+// httpGetBody returns the status and body of GET url.
+func httpGetBody(t *testing.T, url string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET %s: %v", url, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read %s: %v", url, err)
+	}
+	return resp.StatusCode, string(b)
+}
+
+// metricTypes are every metric of SPEC §10 with its type.
+var metricTypes = map[string]string{
+	"upwatch_build_info":                    "gauge",
+	"upwatch_checks_total":                  "counter",
+	"upwatch_check_duration_seconds":        "histogram",
+	"upwatch_check_attempts_total":          "counter",
+	"upwatch_state_transitions_total":       "counter",
+	"upwatch_site_up":                       "gauge",
+	"upwatch_sites":                         "gauge",
+	"upwatch_scheduler_lag_seconds":         "histogram",
+	"upwatch_scheduler_claimed_total":       "counter",
+	"upwatch_scheduler_skipped_ticks_total": "counter",
+	"upwatch_workers_busy":                  "gauge",
+	"upwatch_workers_total":                 "gauge",
+	"upwatch_result_store_errors_total":     "counter",
+	"upwatch_notifications_created_total":   "counter",
+	"upwatch_notifications_send_total":      "counter",
+	"upwatch_notifications_pending":         "gauge",
+	"upwatch_retention_deleted_total":       "counter",
+	"upwatch_http_requests_total":           "counter",
+	"upwatch_http_request_duration_seconds": "histogram",
+	"upwatch_db_pool_conns":                 "gauge",
+}
+
+// FR-28 AC1, NFR-12, FR-27 AC3: after one successful check, an
+// unauthenticated scrape of /metrics shows
+// upwatch_checks_total{error_kind="none",result="success"} 1, and every metric
+// of SPEC §10 is present with its type, with components and the DB collector
+// wired to the served registry.
+func TestRunServesMetrics(t *testing.T) {
+	testDB.Reset(t)
+
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(target.Close)
+
+	cfg := config.Defaults()
+	cfg.DatabaseURL = testDB.DSN()
+	cfg.MigrateOnStart = true
+	cfg.HTTPAddr = "127.0.0.1:0"
+	cfg.SchedulerTick = 50 * time.Millisecond
+	cfg.ShutdownTimeout = 10 * time.Second
+	cfg.SSRFAllowPrivate = true // the target runs on 127.0.0.1
+
+	var logs syncBuffer
+	addrs := make(chan net.Addr, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	errc := make(chan error, 1)
+	go func() {
+		errc <- Run(ctx, cfg, testInfo, WithLogWriter(&logs),
+			WithStartedHook(func(a net.Addr) { addrs <- a }))
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-errc:
+			if err != nil {
+				t.Errorf("Run = %v, want nil", err)
+			}
+		case <-time.After(cfg.ShutdownTimeout + 5*time.Second):
+			t.Error("Run did not return after cancel")
+		}
+		if t.Failed() {
+			t.Logf("service logs:\n%s", logs.String())
+		}
+	})
+	var base string
+	select {
+	case a := <-addrs:
+		base = "http://" + a.String()
+	case err := <-errc:
+		t.Fatalf("Run returned early: %v", err)
+	case <-time.After(time.Minute):
+		t.Fatal("service did not start")
+	}
+
+	conn, err := pgx.Connect(t.Context(), testDB.DSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+	// Inserted directly, with a long interval, so exactly one check runs.
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if _, err := conn.Exec(t.Context(),
+		`INSERT INTO sites (name, url, interval_seconds, timeout_seconds, next_check_at, created_at, updated_at)
+		 VALUES ('target', $1, 3600, 5, $2, $2, $2)`, target.URL+"/", now); err != nil {
+		t.Fatal(err)
+	}
+
+	const successLine = `upwatch_checks_total{error_kind="none",result="success"} 1`
+	var scrape string
+	waitFor(t, 10*time.Second, "a scrape showing the check, the site gauge and an earlier request", func() bool {
+		code, body := httpGetBody(t, base+"/metrics")
+		if code != http.StatusOK {
+			return false
+		}
+		scrape = body
+		return strings.Contains(body, successLine+"\n") &&
+			strings.Contains(body, `upwatch_site_up{site_id="1"} 1`) &&
+			strings.Contains(body, `route="GET /metrics"`)
+	})
+
+	for name, typ := range metricTypes {
+		if !strings.Contains(scrape, "# TYPE "+name+" "+typ+"\n") {
+			t.Errorf("scrape lacks %s of type %s", name, typ)
+		}
+	}
+	for _, want := range []string{
+		`upwatch_build_info{commit="` + testInfo.Commit + `"`,
+		`upwatch_workers_total ` + strconv.Itoa(cfg.WorkerCount) + "\n",
+		`upwatch_sites{enabled="true",status="up"} 1`,
+		`upwatch_check_attempts_total 1` + "\n",
+		`upwatch_state_transitions_total{to="up"} 1`,
+	} {
+		if !strings.Contains(scrape, want) {
+			t.Errorf("scrape lacks %q", want)
+		}
+	}
+	if t.Failed() {
+		t.Logf("scrape:\n%s", scrape)
+	}
 }

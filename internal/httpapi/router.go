@@ -34,6 +34,12 @@ type Deps struct {
 	// Ready reports whether startup finished and shutdown has not started;
 	// app backs it with an atomic.Bool. nil makes /readyz 503.
 	Ready func() bool
+	// Metrics receives the HTTP request metrics; the zero value records
+	// nothing.
+	Metrics Metrics
+	// MetricsHandler serves GET /metrics (FR-28); app passes the registry's
+	// handler. When nil, the route is not registered.
+	MetricsHandler http.Handler
 }
 
 // api holds the dependencies shared by every handler.
@@ -46,6 +52,9 @@ type api struct {
 	hosts     hostChecker
 	readiness Readiness
 	ready     func() bool
+	metrics   Metrics
+	// metricsHandler serves GET /metrics; nil leaves the route out.
+	metricsHandler http.Handler
 }
 
 // New returns the HTTP handler of the API (SPEC §7).
@@ -62,6 +71,7 @@ func New(d Deps) http.Handler {
 		sites: d.Sites, history: d.History, clock: d.Clock, logger: d.Logger, limits: d.Limits,
 		hosts:     hostChecker{resolver: d.Resolver, allowPrivate: d.AllowPrivate},
 		readiness: d.Readiness, ready: d.Ready,
+		metrics: d.Metrics.withDefaults(), metricsHandler: d.MetricsHandler,
 	}
 	if a.logger == nil {
 		a.logger = slog.New(slog.DiscardHandler)
@@ -77,9 +87,13 @@ func New(d Deps) http.Handler {
 // routes registers every endpoint on mux. An endpoint whose dependency is
 // missing is left out rather than registered to fail at request time.
 // The health endpoints are always present: /readyz answers 503 on its own
-// when its dependencies are missing.
+// when its dependencies are missing. Like them, /metrics needs no
+// authentication (FR-27 AC3).
 func (a *api) routes(mux *http.ServeMux) {
 	a.healthRoutes(mux)
+	if a.metricsHandler != nil {
+		mux.Handle("GET /metrics", a.metricsHandler)
+	}
 	if a.sites != nil {
 		a.siteRoutes(mux)
 	}

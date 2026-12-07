@@ -15,6 +15,7 @@ import (
 	"github.com/sergeosn/upwatch/internal/checker"
 	"github.com/sergeosn/upwatch/internal/config"
 	"github.com/sergeosn/upwatch/internal/httpapi"
+	"github.com/sergeosn/upwatch/internal/metrics"
 	"github.com/sergeosn/upwatch/internal/monitor"
 	"github.com/sergeosn/upwatch/internal/notify"
 	"github.com/sergeosn/upwatch/internal/scheduler"
@@ -41,6 +42,7 @@ type store interface {
 	httpapi.HistoryRepository
 	httpapi.Readiness
 	notify.Outbox
+	metrics.StatsSource
 	Close()
 }
 
@@ -169,9 +171,18 @@ type components struct {
 	server     *http.Server
 }
 
-// build creates the checker, processor, worker pool, scheduler, notification
-// dispatcher and HTTP server. Nothing is started.
+// build creates the metrics registry, checker, processor, worker pool,
+// scheduler, notification dispatcher and HTTP server, and passes the metrics
+// to each of them. Nothing is started.
 func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st store, ready func() bool) (components, error) {
+	httpLogger := componentLogger(base, componentHTTP)
+	m := metrics.New(metrics.BuildInfo{Version: info.Version, Commit: info.Commit})
+	// The DB-backed gauges are read while /metrics is served, so their
+	// warnings are logged by the http component.
+	if err := m.Registry().Register(metrics.NewDBCollector(st, httpLogger)); err != nil {
+		return components{}, fmt.Errorf("register database metrics: %w", err)
+	}
+
 	chkCfg := checker.Config{
 		UserAgent:    "upwatch/" + info.Version,
 		MaxRedirects: cfg.CheckMaxRedirects,
@@ -194,6 +205,14 @@ func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st s
 		},
 		Render: notify.Render,
 		Logger: componentLogger(base, componentMonitor),
+		Metrics: monitor.Metrics{
+			Checks:               m.ChecksTotal,
+			CheckDuration:        m.CheckDuration,
+			Attempts:             m.CheckAttemptsTotal,
+			Transitions:          m.StateTransitionsTotal,
+			NotificationsCreated: m.NotificationsCreated,
+			StoreErrors:          m.ResultStoreErrorsTotal,
+		},
 	})
 	if err != nil {
 		return components{}, fmt.Errorf("build processor: %w", err)
@@ -203,6 +222,11 @@ func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st s
 		Checker:   chk,
 		Processor: proc,
 		Logger:    componentLogger(base, componentWorker),
+		Metrics: scheduler.PoolMetrics{
+			Busy:   m.WorkersBusy,
+			Total:  m.WorkersTotal,
+			Panics: m.ResultStoreErrorsTotal,
+		},
 	})
 	if err != nil {
 		return components{}, fmt.Errorf("build worker pool: %w", err)
@@ -213,6 +237,11 @@ func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st s
 		Tick:   cfg.SchedulerTick,
 		Clock:  o.clock,
 		Logger: componentLogger(base, componentScheduler),
+		Metrics: scheduler.Metrics{
+			Lag:          m.SchedulerLag,
+			Claimed:      m.SchedulerClaimedTotal,
+			SkippedTicks: m.SchedulerSkippedTicks,
+		},
 	})
 	if err != nil {
 		return components{}, fmt.Errorf("build scheduler: %w", err)
@@ -234,12 +263,12 @@ func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st s
 		MaxAge:       cfg.NotifyMaxAge,
 		Clock:        o.clock,
 		Logger:       notifyLogger,
+		Metrics:      notify.DispatcherMetrics{Sends: m.NotificationsSendTotal},
 	})
 	if err != nil {
 		return components{}, fmt.Errorf("build dispatcher: %w", err)
 	}
 
-	httpLogger := componentLogger(base, componentHTTP)
 	handler := httpapi.New(httpapi.Deps{
 		Sites:   st,
 		History: st,
@@ -259,6 +288,11 @@ func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st s
 		AllowPrivate: cfg.SSRFAllowPrivate,
 		Readiness:    st,
 		Ready:        ready,
+		Metrics: httpapi.Metrics{
+			Requests: m.HTTPRequestsTotal,
+			Duration: m.HTTPRequestDuration,
+		},
+		MetricsHandler: m.Handler(), // FR-28
 	})
 	if len(o.routes) > 0 {
 		mux := http.NewServeMux()

@@ -9,7 +9,10 @@ import (
 	"net/http"
 	"regexp"
 	"runtime/debug"
+	"strconv"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 // requestIDHeader carries the request ID in both directions (FR-34 AC2).
@@ -21,11 +24,40 @@ const requestIDBytes = 16
 // maxBodyBytes is the request body limit of NFR-8 (64 KiB).
 const maxBodyBytes = 64 << 10
 
-// unmatchedRoute is the access-log route of a request that matched no pattern.
+// unmatchedRoute is the access-log and metrics route of a request that
+// matched no pattern (SPEC §10).
 const unmatchedRoute = "unmatched"
+
+// otherMethod is the method label of a request whose method is not one of the
+// standard HTTP methods. net/http accepts any token as a method, so using it
+// verbatim would let clients create unbounded label values.
+const otherMethod = "OTHER"
 
 // validRequestID is the shape of a client-supplied request ID that is reused.
 var validRequestID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// Metrics are the HTTP API's request metrics (SPEC §10). A nil field is
+// replaced by an unregistered collector, so the zero value records nothing
+// visible.
+type Metrics struct {
+	// Requests is upwatch_http_requests_total{method, route, code}.
+	Requests *prometheus.CounterVec
+	// Duration is upwatch_http_request_duration_seconds{method, route}.
+	Duration *prometheus.HistogramVec
+}
+
+// withDefaults fills nil fields with unregistered collectors.
+func (m Metrics) withDefaults() Metrics {
+	if m.Requests == nil {
+		m.Requests = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "http_requests_total"},
+			[]string{"method", "route", "code"})
+	}
+	if m.Duration == nil {
+		m.Duration = prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "http_request_duration_seconds"},
+			[]string{"method", "route"})
+	}
+	return m
+}
 
 // requestIDKey is the context key of the request ID.
 type requestIDKey struct{}
@@ -99,11 +131,14 @@ func (a *api) recoverPanic(rw *responseWriter, r *http.Request) {
 	a.writeProblem(rw, r, internalProblem())
 }
 
-// withAccessLog writes one INFO "http request" line per request (FR-34 AC1).
+// withAccessLog writes one INFO "http request" line per request (FR-34 AC1)
+// and records upwatch_http_requests_total and
+// upwatch_http_request_duration_seconds (SPEC §10).
 //
 // route is r.Pattern, which the ServeMux sets on the request it is given;
 // this middleware therefore passes r on unchanged. A request that panics is
-// logged with status 500 (withRecover, further out, writes that response).
+// logged and counted with status 500 (withRecover, further out, writes that
+// response).
 func (a *api) withAccessLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := a.clock.Now()
@@ -114,8 +149,8 @@ func (a *api) withAccessLog(next http.Handler) http.Handler {
 	})
 }
 
-// logRequest writes the access-log line; withAccessLog defers it so that a
-// panicking request is logged too.
+// logRequest writes the access-log line and records the request metrics;
+// withAccessLog defers it so that a panicking request is covered too.
 func (a *api) logRequest(rw *responseWriter, r *http.Request, start time.Time) {
 	status := rw.status
 	if status == 0 {
@@ -130,14 +165,29 @@ func (a *api) logRequest(rw *responseWriter, r *http.Request, start time.Time) {
 	if route == "" {
 		route = unmatchedRoute
 	}
+	elapsed := a.clock.Now().Sub(start)
+	method := methodLabel(r.Method)
+	a.metrics.Requests.WithLabelValues(method, route, strconv.Itoa(status)).Inc()
+	a.metrics.Duration.WithLabelValues(method, route).Observe(elapsed.Seconds())
 	a.logger.InfoContext(r.Context(), "http request",
 		slog.String("method", r.Method),
 		slog.String("route", route),
 		slog.Int("status", status),
-		slog.Int64("duration_ms", a.clock.Now().Sub(start).Milliseconds()),
+		slog.Int64("duration_ms", elapsed.Milliseconds()),
 		slog.Int64("bytes", rw.bytes),
 		slog.String("request_id", requestIDFrom(r.Context())),
 	)
+}
+
+// methodLabel returns m if it is a standard HTTP method, else otherMethod.
+func methodLabel(m string) string {
+	switch m {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace:
+		return m
+	default:
+		return otherMethod
+	}
 }
 
 // withBodyLimits applies NFR-8 to a request that matched a route: POST and

@@ -1159,8 +1159,8 @@ of them before the affected task starts.
   `http_request_duration_seconds{method, route}` with `route = r.Pattern` or `unmatched`. `GET /metrics` serves the
   registry. `app` creates `metrics.New`, registers the DB collector, and passes metrics to all components.
 - **Definition of done:**
-  - [ ] FR-28 AC1: integration test scrapes `/metrics` after one successful check and finds `upwatch_checks_total{error_kind="none",result="success"} 1`.
-  - [ ] Every metric name of §10 present in the scrape (NFR-12, end-to-end).
+  - [x] FR-28 AC1: integration test scrapes `/metrics` after one successful check and finds `upwatch_checks_total{error_kind="none",result="success"} 1`.
+  - [x] Every metric name of §10 present in the scrape (NFR-12, end-to-end).
 - **Verification:** `go test -race ./internal/httpapi/...`; `go test -race -tags integration ./internal/app/...`; `curl -s localhost:8080/metrics | grep ^upwatch_`
 - **Commit message:** `feat(httpapi): serve Prometheus metrics and instrument HTTP requests`
 

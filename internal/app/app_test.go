@@ -17,6 +17,7 @@ import (
 	"github.com/sergeosn/upwatch/internal/clock"
 	"github.com/sergeosn/upwatch/internal/config"
 	"github.com/sergeosn/upwatch/internal/domain"
+	"github.com/sergeosn/upwatch/internal/metrics"
 	"github.com/sergeosn/upwatch/internal/monitor"
 	"github.com/sergeosn/upwatch/internal/notify"
 	"github.com/sergeosn/upwatch/internal/scheduler"
@@ -104,6 +105,14 @@ func (f *fakeStore) Uptime(context.Context, int64, time.Time, time.Time, time.Ti
 func (f *fakeStore) WithNextPending(context.Context, func(domain.Notification) (notify.Outcome, error)) (bool, error) {
 	return false, nil
 }
+
+func (f *fakeStore) SiteUp(context.Context) ([]metrics.SiteUpRow, error) { return nil, nil }
+
+func (f *fakeStore) SiteCounts(context.Context) ([]metrics.SiteCountRow, error) { return nil, nil }
+
+func (f *fakeStore) PendingNotifications(context.Context) (int64, error) { return 0, nil }
+
+func (f *fakeStore) PoolStat() metrics.PoolStat { return metrics.PoolStat{} }
 
 func (f *fakeStore) Ping(context.Context) error { return nil }
 func (f *fakeStore) Close()                     { f.closed.Store(true) }
