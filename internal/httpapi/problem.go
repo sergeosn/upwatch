@@ -100,9 +100,7 @@ func internalProblem() Problem {
 // validationProblem is the 422 validation_failed problem for errs, sorted by
 // field name (stable, so errors of one field keep their order).
 func validationProblem(errs []FieldError) Problem {
-	sorted := make([]FieldError, len(errs))
-	copy(sorted, errs)
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Field < sorted[j].Field })
+	sorted := sortFieldErrors(errs)
 
 	noun := "fields"
 	if len(sorted) == 1 {
@@ -112,4 +110,13 @@ func validationProblem(errs []FieldError) Problem {
 		fmt.Sprintf("Request body has %d invalid %s.", len(sorted), noun))
 	p.Errors = sorted
 	return p
+}
+
+// sortFieldErrors returns a copy of errs sorted by field name (SPEC §7.2).
+// The sort is stable, so errors of one field keep their order.
+func sortFieldErrors(errs []FieldError) []FieldError {
+	sorted := make([]FieldError, len(errs))
+	copy(sorted, errs)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Field < sorted[j].Field })
+	return sorted
 }

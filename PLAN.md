@@ -499,8 +499,8 @@ of them before the affected task starts.
   `views.go` maps `domain.Site`/`domain.Check` to the JSON of §7.4.1 (timestamps `2006-01-02T15:04:05.000Z`, absent
   values as `null`, never omitted).
 - **Definition of done:**
-  - [ ] Table tests for every field rule and for multiple errors reported together, sorted by field.
-  - [ ] View test compares against the JSON example of §7.4.1 (decoded comparison) incl. `last_check: null`.
+  - [x] Table tests for every field rule and for multiple errors reported together, sorted by field.
+  - [x] View test compares against the JSON example of §7.4.1 (decoded comparison) incl. `last_check: null`.
 - **Verification:** `go test -race ./internal/httpapi/...`
 - **Commit message:** `feat(httpapi): validate site input and render site JSON`
 
