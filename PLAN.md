@@ -694,10 +694,10 @@ of them before the affected task starts.
     timeout (`LookupNetIP(ctx, "ip", host)`); error or empty → `unresolvable_host`; any blocked address →
     `address_blocked` (message names the address). `allowPrivate` skips blocking but keeps resolution errors.
 - **Definition of done:**
-  - [ ] Table test with ≥ 1 address inside and 1 just outside every range, including IPv4-mapped IPv6 (`::ffff:10.0.0.1`).
-  - [ ] FR-3 AC3: `localhost`, `127.0.0.1`, `[::1]`, `169.254.169.254`, `10.0.0.1`, `[::ffff:127.0.0.1]`, `0.0.0.0` all rejected with a fake resolver.
-  - [ ] Mixed public+private resolution → `address_blocked`; resolver timeout → `unresolvable_host`; AC4 behavior.
-  - [ ] Package coverage ≥ 95 %.
+  - [x] Table test with ≥ 1 address inside and 1 just outside every range, including IPv4-mapped IPv6 (`::ffff:10.0.0.1`).
+  - [x] FR-3 AC3: `localhost`, `127.0.0.1`, `[::1]`, `169.254.169.254`, `10.0.0.1`, `[::ffff:127.0.0.1]`, `0.0.0.0` all rejected with a fake resolver.
+  - [x] Mixed public+private resolution → `address_blocked`; resolver timeout → `unresolvable_host`; AC4 behavior.
+  - [x] Package coverage ≥ 95 %.
 - **Verification:** `go test -race -cover ./internal/urlguard/...`
 - **Commit message:** `feat(urlguard): add blocked address ranges and registration-time host check`
 
