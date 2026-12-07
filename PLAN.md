@@ -11,7 +11,7 @@
 
 ## 1. Overview
 
-- **5 phases, 94 tasks.** Phases map one-to-one to the delivery stages of SPEC §15. Every phase ends with a
+- **5 phases, 68 tasks.** Phases map one-to-one to the delivery stages of SPEC §15. Every phase ends with a
   runnable application, green CI, a working `docker compose up -d`, and a manual checkpoint (§5 of this plan).
 - **One task = one focused session = one commit.** Tasks are listed in execution order; dependencies are explicit.
   Do not reorder tasks unless the dependency graph allows it.
@@ -68,15 +68,15 @@ of them before the affected task starts.
 
 | # | Issue in SPEC.md | Resolution used by this plan | Affects |
 |---|------------------|------------------------------|---------|
-| S-1 | E2E-5 uses `FLAP_WINDOW=20s`, but §11 constrains `FLAP_WINDOW` to 1m–24h. | e2e runs `app.Run` in-process with a `config.Config` built from `config.Defaults()` plus overrides; validation is applied only by `config.Load`, so the in-process harness can use 20 s. Subprocess tests (E2E-4) go through `Load` and use valid values. | T-28, T-70 |
-| S-2 | FR-23 AC1: the log notifier must log `kind` and `site_id`, but `Notifier.Send(ctx, text)` only receives text. | The dispatcher attaches metadata to the context (`notify.WithMeta(ctx, kind, siteID)`); the log notifier reads it. The normative `Send` signature is kept. | T-65, T-66 |
-| S-3 | NFR-8 (server timeouts) is a Stage 2 item, but Stage 1 already runs an `http.Server`, and `gosec` (required linter) flags a server without `ReadHeaderTimeout`. | `HTTP_*_TIMEOUT` keys and `MaxHeaderBytes` ship in Stage 1 (T-04, T-25). Body limit and content-type checks stay in Stage 2 (T-55). | T-04, T-25, T-55 |
-| S-4 | NFR-9 (DB password redaction) is a Stage 2 item, but §12.1 step 2 already logs a redacted config summary in Stage 1. | Redaction of `DATABASE_URL` ships in Stage 1 (T-05, T-25). Telegram token (T-64) and API token (T-79) follow in their stages. | T-05, T-25 |
-| S-5 | NFR-6 test says "stop and start the container"; Docker assigns a new random host port when a testcontainers container restarts, so the app's DSN would break. | The test points the app at a small in-test TCP proxy that forwards to the container's *current* mapped port (re-read on each new connection). Container is really stopped/started. | T-83 |
-| S-6 | NFR-12 suggests `prometheus/common/expfmt`; importing it would add a direct dependency that NFR-15 forbids. Same for `prometheus/client_model/go`. | Tests use `client_golang/prometheus/testutil` and `Registry.Gather()`, comparing `mf.GetType().String()` without importing `client_model`. | T-73 |
-| S-7 | Tooling (golangci-lint, govulncheck, goose CLI) would add `tool` lines to `go.mod`, conflicting with NFR-15. | No `tool` directives. CI uses the official golangci-lint action; `govulncheck` runs via `go run golang.org/x/vuln/cmd/govulncheck@<pinned>`; migrations run through `upwatch migrate`. | T-01, T-85 |
-| S-8 | `SiteRepository.CreateSite` takes `maxSites`, but FR-9 / `MAX_SITES` arrive in Stage 2. | Stage 1 store accepts the parameter and documents that `maxSites <= 0` means "no limit"; Stage 1 handler passes 0. T-46 enforces it in the store, T-48 maps the error, T-49 adds the key. | T-13, T-46, T-48, T-49 |
-| S-9 | `monitor.Decision` / `monitor.Policy` contain incident, notification and flapping fields that only make sense in Stages 2–3. | Fields are added in the stage that populates them (T-17 → T-43 → T-60); the final shape equals SPEC §5.2. | T-17, T-43, T-60 |
+| S-1 | E2E-5 uses `FLAP_WINDOW=20s`, but §11 constrains `FLAP_WINDOW` to 1m–24h. | e2e runs `app.Run` in-process with a `config.Config` built from `config.Defaults()` plus overrides; validation is applied only by `config.Load`, so the in-process harness can use 20 s. Subprocess tests (E2E-4) go through `Load` and use valid values. | T-28, T-53 |
+| S-2 | FR-23 AC1: the log notifier must log `kind` and `site_id`, but `Notifier.Send(ctx, text)` only receives text. | The dispatcher attaches metadata to the context (`notify.WithMeta(ctx, kind, siteID)`); the log notifier reads it. The normative `Send` signature is kept. | T-48, T-50 |
+| S-3 | NFR-8 (server timeouts) is a Stage 2 item, but Stage 1 already runs an `http.Server`, and `gosec` (required linter) flags a server without `ReadHeaderTimeout`. | `HTTP_*_TIMEOUT` keys and `MaxHeaderBytes` ship in Stage 1 (T-04, T-25). Body limit and content-type checks stay in Stage 2 (T-43). | T-04, T-25, T-43 |
+| S-4 | NFR-9 (DB password redaction) is a Stage 2 item, but §12.1 step 2 already logs a redacted config summary in Stage 1. | Redaction of `DATABASE_URL` ships in Stage 1 (T-05, T-25). Telegram token (T-49) and API token (T-59) follow in their stages. | T-05, T-25 |
+| S-5 | NFR-6 test says "stop and start the container"; Docker assigns a new random host port when a testcontainers container restarts, so the app's DSN would break. | The test points the app at a small in-test TCP proxy that forwards to the container's *current* mapped port (re-read on each new connection). Container is really stopped/started. | T-61 |
+| S-6 | NFR-12 suggests `prometheus/common/expfmt`; importing it would add a direct dependency that NFR-15 forbids. Same for `prometheus/client_model/go`. | Tests use `client_golang/prometheus/testutil` and `Registry.Gather()`, comparing `mf.GetType().String()` without importing `client_model`. | T-55 |
+| S-7 | Tooling (golangci-lint, govulncheck, goose CLI) would add `tool` lines to `go.mod`, conflicting with NFR-15. | No `tool` directives. CI uses the official golangci-lint action; `govulncheck` runs via `go run golang.org/x/vuln/cmd/govulncheck@<pinned>`; migrations run through `upwatch migrate`. | T-01, T-62 |
+| S-8 | `SiteRepository.CreateSite` takes `maxSites`, but FR-9 / `MAX_SITES` arrive in Stage 2. | Stage 1 store accepts the parameter and documents that `maxSites <= 0` means "no limit"; Stage 1 handler passes 0. T-40 enforces it in the store, maps the error and adds the key. | T-13, T-40 |
+| S-9 | `monitor.Decision` / `monitor.Policy` contain incident, notification and flapping fields that only make sense in Stages 2–3. | Fields are added in the stage that populates them (T-17 → T-37 → T-45); the final shape equals SPEC §5.2. | T-17, T-37, T-45 |
 | S-10 | NFR-14 coverage is measured on unit + integration profiles only, but `internal/app` is otherwise exercised only by e2e. | T-26 adds an `integration`-tagged `internal/app` test (start, ready, shutdown) so `app` contributes coverage. | T-26 |
 | S-11 | Glossary "Uptime %" points to "Section 7.6.2", which does not exist. | Read as §7.4.7. | — |
 
@@ -87,10 +87,10 @@ of them before the affected task starts.
 | Phase | SPEC stage | Tasks | Goal | Runnable result at the end |
 |-------|-----------|-------|------|----------------------------|
 | P1 — MVP | Stage 1 | T-01 – T-32 | Add a site → it gets checked → see its status. | `docker compose up -d` (postgres + upwatch); `POST /api/v1/sites` then `GET /api/v1/sites/1` shows `status: up` and `last_check`. CLI `serve/migrate/healthcheck/version`. Graceful shutdown. CI: lint, unit, integration, e2e, coverage. |
-| P2 — Management, history, safety | Stage 2 | T-33 – T-56 | Full site lifecycle, retries, SSRF protection, incidents, history, uptime, request logging. | PATCH/DELETE sites, pause/resume, site limit, `/checks`, `/incidents`, `/uptime`, `422 address_blocked` for internal hosts, `X-Request-ID` + access log. |
-| P3 — Telegram notifications | Stage 3 | T-57 – T-72 | DOWN/UP messages via transactional outbox, retries/backoff, flapping protection. | DOWN/UP/FLAPPING/STABLE messages in Telegram (or as log lines when Telegram is not configured); pending messages survive `kill -9`. |
-| P4 — Observability and hardening | Stage 4 | T-73 – T-86 | Prometheus metrics, API auth, retention, DB-outage tolerance, supply-chain checks. | `/metrics`; Prometheus in compose at `:9090` with target `upwatch` UP; bearer auth; retention job; CI `vuln` and `docker` jobs. |
-| P5 — Performance proof and polish | Stage 5 | T-87 – T-94 | Prove NFR-1–NFR-3; OpenAPI, ADRs, release pipeline, final README. | `make loadtest` report in `docs/loadtest.md`; `api/openapi.yaml` linted in CI; ≥ 5 ADRs; `release.yml`; README per SPEC §14.3. |
+| P2 — Management, history, safety | Stage 2 | T-33 – T-44 | Full site lifecycle, retries, SSRF protection, incidents, history, uptime, request logging. | PATCH/DELETE sites, pause/resume, site limit, `/checks`, `/incidents`, `/uptime`, `422 address_blocked` for internal hosts, `X-Request-ID` + access log. |
+| P3 — Telegram notifications | Stage 3 | T-45 – T-54 | DOWN/UP messages via transactional outbox, retries/backoff, flapping protection. | DOWN/UP/FLAPPING/STABLE messages in Telegram (or as log lines when Telegram is not configured); pending messages survive `kill -9`. |
+| P4 — Observability and hardening | Stage 4 | T-55 – T-63 | Prometheus metrics, API auth, retention, DB-outage tolerance, supply-chain checks. | `/metrics`; Prometheus in compose at `:9090` with target `upwatch` UP; bearer auth; retention job; CI `vuln` and `docker` jobs. |
+| P5 — Performance proof and polish | Stage 5 | T-64 – T-68 | Prove NFR-1–NFR-3; OpenAPI, ADRs, release pipeline, final README. | `make loadtest` report in `docs/loadtest.md`; `api/openapi.yaml` linted in CI; ≥ 5 ADRs; `release.yml`; README per SPEC §14.3. |
 
 ---
 
@@ -198,7 +198,7 @@ of them before the affected task starts.
   single `*config.Error` listing **all** violations sorted by key (AC3). Rules include: `DATABASE_URL` required;
   ranges (`DB_MAX_CONNS` 2–100, `SCHEDULER_TICK` 100ms–10s, `WORKER_COUNT` 1–500, …); "whole seconds" for interval
   and timeout keys; `MIN_INTERVAL ≤ DEFAULT_INTERVAL ≤ MAX_INTERVAL`; `DEFAULT_TIMEOUT ≤ MAX_TIMEOUT`; budget rule
-  of `DEFAULT_TIMEOUT` against `MIN_INTERVAL` with `CHECK_RETRIES = 0` until T-40; `LOG_LEVEL`/`LOG_FORMAT` enums;
+  of `DEFAULT_TIMEOUT` against `MIN_INTERVAL` with `CHECK_RETRIES = 0` until T-36; `LOG_LEVEL`/`LOG_FORMAT` enums;
   `HTTP_ADDR` parses with `net.SplitHostPort`. `Load` calls `Validate`. `Summary()` masks keys flagged `secret` and returns `[]slog.Attr` of all keys
   with `DATABASE_URL`'s password replaced (URL form via `url.URL.Redacted`, key/value DSN form by replacing the
   `password=` value).
@@ -274,7 +274,7 @@ of them before the affected task starts.
   `Accept: */*`, `Connection: close`; `response_time_ms` = time from `Do` start to headers (monotonic); body read up to
   `MaxBodyBytes` via `io.CopyN(io.Discard, …)`, read errors ignored. Success ⇔ 200–399, else `http_status`. If the
   **parent** ctx is cancelled, `Check` returns `ctx.Err()` (result must be discarded); otherwise the error is always nil.
-  Retries come in T-39 (one attempt now, `Attempts = 1`).
+  Retries come in T-36 (one attempt now, `Attempts = 1`).
 - **Definition of done:**
   - [x] FR-11 AC1: headers asserted on an `httptest` server; no `Cookie` after a `Set-Cookie`; `ConnState` sees `StateNew` twice for two checks.
   - [x] FR-11 AC1a: with `HTTP_PROXY`/`HTTPS_PROXY` (`t.Setenv`) pointing at a fake proxy, proxy gets 0 requests.
@@ -406,10 +406,10 @@ of them before the affected task starts.
 - **Depends on:** T-02
 - **Files:** `internal/monitor/evaluate.go`, `internal/monitor/evaluate_test.go`
 - **Description:** Define `Policy{FailureThreshold, RecoveryThreshold int}`, `SiteState`, `Transition` and
-  `Decision{Next SiteState; Transition *Transition}` (incident fields arrive in T-43, notification/flapping in T-60,
+  `Decision{Next SiteState; Transition *Transition}` (incident fields arrive in T-37, notification/flapping in T-45,
   see S-9). `Evaluate(p, s, r, transitionsInWindow)` is pure: update counters (and `StreakStartedAt` on 0→1), then
   apply rows 1–9 of SPEC §8.4 using `≥`; on transition set `StatusChangedAt = r.CheckedAt`. `transitionsInWindow` is
-  accepted and ignored until T-60.
+  accepted and ignored until T-45.
 - **Definition of done:**
   - [x] Table test covers all 9 rows and both boundaries (`threshold−1`, `threshold`) for both thresholds.
   - [x] Streak timestamps and `StatusChangedAt` asserted; unrelated fields unchanged.
@@ -424,8 +424,8 @@ of them before the affected task starts.
 - **Files:** `internal/monitor/processor.go`, `internal/monitor/processor_test.go`
 - **Description:** Declare `ResultStore` exactly as SPEC §5.2. `Processor{store ResultStore; policy Policy; logger}`
   implements `scheduler.ResultProcessor`: `Process(ctx, r)` calls `RecordResult` with a closure that maps
-  `domain.Site` → `SiteState`, calls `Evaluate`, and returns an empty message for now (rendering arrives in T-61).
-  `flapWindow` is passed as 0 until T-62. Logs: DEBUG per check (`site_id`, `success`, `status_code`,
+  `domain.Site` → `SiteState`, calls `Evaluate`, and returns an empty message for now (rendering arrives in T-47).
+  `flapWindow` is passed as 0 until T-47. Logs: DEBUG per check (`site_id`, `success`, `status_code`,
   `response_time_ms`, `error_kind`), INFO on transition (`site_id`, `from`, `to`), DEBUG "result discarded" when
   `applied=false`, ERROR when the store fails (error returned).
 - **Definition of done:**
@@ -454,11 +454,11 @@ of them before the affected task starts.
 
 ### T-20: Add HTTP API foundation: problems, JSON codec, 404/405
 - **Phase:** P1 — MVP
-- **Requirements:** NFR-8 (`invalid_json`), SPEC §7.1–7.2 (prepares the `request_id` field filled in by T-54)
+- **Requirements:** NFR-8 (`invalid_json`), SPEC §7.1–7.2 (prepares the `request_id` field filled in by T-43)
 - **Depends on:** T-02
 - **Files:** `internal/httpapi/problem.go`, `internal/httpapi/json.go`, `internal/httpapi/router.go`, `internal/httpapi/foundation_test.go`
 - **Description:** `Problem` per SPEC §7.2 (`type = urn:upwatch:problem:<code>`, `errors` only for
-  `validation_failed`, `detail = "Internal server error."` for 500, `request_id` null until T-54) written as
+  `validation_failed`, `detail = "Internal server error."` for 500, `request_id` null until T-43) written as
   `application/problem+json`; `FieldError{Field, Code, Message}` sorted by field. `writeJSON` sets
   `application/json; charset=utf-8`. `decodeJSON` uses `DisallowUnknownFields`, rejects trailing data and type
   mismatches → `400 invalid_json`. `router.go` builds the `http.ServeMux` (`New(Deps) http.Handler`), registers a
@@ -495,7 +495,7 @@ of them before the affected task starts.
   collects all field errors: `url` via `urlguard.Normalize`; `name` trimmed, 1–100 runes (`empty`, `too_long`), no
   control chars (`invalid_characters`), default `urlguard.DefaultName`; `interval_seconds` in
   `[MIN_INTERVAL, MAX_INTERVAL]` (`out_of_range`); `timeout_seconds` in `[1, MAX_TIMEOUT]` and the budget rule
-  (`timeout_budget_exceeded`) using `Limits.Retries`/`Limits.RetryDelay` (0 until T-41); defaults from `Limits`.
+  (`timeout_budget_exceeded`) using `Limits.Retries`/`Limits.RetryDelay` (0 until T-36); defaults from `Limits`.
   `views.go` maps `domain.Site`/`domain.Check` to the JSON of §7.4.1 (timestamps `2006-01-02T15:04:05.000Z`, absent
   values as `null`, never omitted).
 - **Definition of done:**
@@ -529,7 +529,7 @@ of them before the affected task starts.
 - **Files:** `internal/httpapi/health.go`, `internal/httpapi/health_test.go`, `internal/httpapi/router.go` (modify)
 - **Description:** Declare `Readiness` (SPEC §5.2). `GET /healthz` → `200 {"status":"ok"}` always. `GET /readyz` →
   `200 {"status":"ready"}` only if `Deps.Ready()` (an `atomic.Bool` owned by `app`) is true and `Ping` with a 1 s
-  timeout succeeds; otherwise `503` problem `not_ready`. No authentication on either (auth arrives in T-78 and must
+  timeout succeeds; otherwise `503` problem `not_ready`. No authentication on either (auth arrives in T-59 and must
   skip them).
 - **Definition of done:**
   - [x] Tests: healthz 200; readyz 200 / 503 for not-started, ping error, and ping exceeding 1 s.
@@ -565,7 +565,7 @@ of them before the affected task starts.
   steps of SPEC §12.2 under one deadline `SHUTDOWN_TIMEOUT`: (1) `ready=false`, INFO `shutting down`; (2) stop the
   scheduler and wait for it to release unstarted jobs; (3) close pool intake, wait for in-flight checks, and call
   `CancelInFlight()` when 1 s of the deadline remains; (4) `http.Server.Shutdown` with the remaining time; (7) close
-  the DB pool, INFO `stopped`. Steps 5–6 are added by T-82 and T-69. Return `ErrShutdownTimeout` if the deadline was
+  the DB pool, INFO `stopped`. Steps 5–6 are added by T-60 and T-52. Return `ErrShutdownTimeout` if the deadline was
   exceeded and a wrapped error if a component failed (both → exit 1). Integration test (`integration` tag,
   testcontainers): start `Run`, wait for `/readyz` 200, cancel, assert `nil` returned within the timeout and logs
   `shutting down` → `stopped`.
@@ -681,80 +681,53 @@ of them before the affected task starts.
 
 ### Phase P2 — Site management, history, safety (Stage 2)
 
-### T-33: Implement the blocked IP range table
-- **Phase:** P2 — Management, history, safety
-- **Requirements:** NFR-7
-- **Depends on:** T-07
-- **Files:** `internal/urlguard/blocked.go`, `internal/urlguard/blocked_test.go`
-- **Description:** `IsBlocked(addr netip.Addr) bool` checks `addr.Unmap()` against a `[]netip.Prefix` parsed once
-  from the exact table of NFR-7 (`netip.MustParsePrefix`). No allocations on the hot path.
-- **Definition of done:**
-  - [ ] Table test with ≥ 1 address inside and 1 just outside every range, including IPv4-mapped IPv6 (`::ffff:10.0.0.1`).
-  - [ ] Package coverage ≥ 95 %.
-- **Verification:** `go test -race -cover ./internal/urlguard/...`
-- **Commit message:** `feat(urlguard): add blocked address ranges`
-
-### T-34: Implement the registration-time host check
+### T-33: Implement blocked IP ranges and the registration-time host check
 - **Phase:** P2 — Management, history, safety
 - **Requirements:** FR-3 (AC1–AC4), NFR-7
-- **Depends on:** T-33
-- **Files:** `internal/urlguard/resolve.go`, `internal/urlguard/resolve_test.go`
-- **Description:** `CheckHost(ctx, r interface{ LookupNetIP(ctx, network, host string) ([]netip.Addr, error) }, host
-  string, allowPrivate bool) *Error`. IP literal (brackets stripped) → blocked? `address_blocked`. Name → resolve with a
-  3 s timeout (`LookupNetIP(ctx, "ip", host)`); error or empty → `unresolvable_host`; any blocked address →
-  `address_blocked` (message names the address). `allowPrivate` skips blocking but keeps resolution errors.
+- **Depends on:** T-07
+- **Files:** `internal/urlguard/blocked.go`, `internal/urlguard/blocked_test.go`, `internal/urlguard/resolve.go`, `internal/urlguard/resolve_test.go`
+- **Description:**
+  - `IsBlocked(addr netip.Addr) bool` checks `addr.Unmap()` against a `[]netip.Prefix` parsed once from the exact table
+    of NFR-7 (`netip.MustParsePrefix`). No allocations on the hot path.
+  - `CheckHost(ctx, r interface{ LookupNetIP(ctx, network, host string) ([]netip.Addr, error) }, host string,
+    allowPrivate bool) *Error`. IP literal (brackets stripped) → blocked? `address_blocked`. Name → resolve with a 3 s
+    timeout (`LookupNetIP(ctx, "ip", host)`); error or empty → `unresolvable_host`; any blocked address →
+    `address_blocked` (message names the address). `allowPrivate` skips blocking but keeps resolution errors.
 - **Definition of done:**
+  - [ ] Table test with ≥ 1 address inside and 1 just outside every range, including IPv4-mapped IPv6 (`::ffff:10.0.0.1`).
   - [ ] FR-3 AC3: `localhost`, `127.0.0.1`, `[::1]`, `169.254.169.254`, `10.0.0.1`, `[::ffff:127.0.0.1]`, `0.0.0.0` all rejected with a fake resolver.
   - [ ] Mixed public+private resolution → `address_blocked`; resolver timeout → `unresolvable_host`; AC4 behavior.
+  - [ ] Package coverage ≥ 95 %.
 - **Verification:** `go test -race -cover ./internal/urlguard/...`
-- **Commit message:** `feat(urlguard): reject hosts that resolve to blocked addresses`
+- **Commit message:** `feat(urlguard): add blocked address ranges and registration-time host check`
 
-### T-35: Add the dial-time SSRF guard to the checker
+### T-34: Add the dial-time SSRF guard with the SSRF_ALLOW_PRIVATE override
 - **Phase:** P2 — Management, history, safety
-- **Requirements:** FR-14 (AC1, AC2), FR-13 (`blocked_address`), NFR-7
-- **Depends on:** T-33, T-09
-- **Files:** `internal/urlguard/dial.go`, `internal/urlguard/dial_test.go`, `internal/checker/checker.go` (modify), `internal/checker/classify.go` (modify), `internal/checker/checker_test.go` (modify)
-- **Description:** `urlguard.Control(blocked func(netip.AddrPort) bool) func(network, address string, c syscall.RawConn) error`
-  parses the dialed `ip:port` and returns `ErrBlockedAddress` before the socket connects. `checker.Config` gains
-  `Blocked func(netip.AddrPort) bool` (nil = allow all); the dialer's `Control` is set when non-nil, so redirects and
-  DNS rebinding are covered. `classify` maps `ErrBlockedAddress` → `blocked_address`.
+- **Requirements:** FR-14 (AC1–AC3), FR-13 (`blocked_address`), NFR-7, FR-31
+- **Depends on:** T-33, T-09, T-31
+- **Files:** `internal/urlguard/dial.go`, `internal/urlguard/dial_test.go`, `internal/checker/checker.go` (modify), `internal/checker/classify.go` (modify), `internal/checker/checker_test.go` (modify), `internal/config/config.go` (modify), `internal/config/load_test.go` (modify), `.env.example`, `config.example.yaml`, `internal/app/app.go` (modify), `internal/app/app_integration_test.go` (modify), `test/e2e/harness_test.go` (modify)
+- **Description:**
+  - `urlguard.Control(blocked func(netip.AddrPort) bool) func(network, address string, c syscall.RawConn) error`
+    parses the dialed `ip:port` and returns `ErrBlockedAddress` before the socket connects. `checker.Config` gains
+    `Blocked func(netip.AddrPort) bool` (nil = allow all); the dialer's `Control` is set when non-nil, so redirects and
+    DNS rebinding are covered. `classify` maps `ErrBlockedAddress` → `blocked_address`.
+  - Config key `SSRF_ALLOW_PRIVATE` (bool, default false). It is also consumed by T-35.
+  - `app` passes `Blocked = urlguard.IsBlocked` (adapted to `AddrPort`) to the checker unless `SSRF_ALLOW_PRIVATE` is
+    true, in which case it logs WARN at startup. The e2e harness sets `SSRF_ALLOW_PRIVATE=true` (its targets are on
+    127.0.0.1).
 - **Definition of done:**
   - [ ] FR-14 AC2: server A redirects to server B, predicate blocks only B's port → failed check with `blocked_address`, B's `ConnState` sees no connection.
-  - [ ] Unit tests of `Control` for blocked/allowed and malformed addresses.
-  - [ ] `urlguard` coverage ≥ 95 %.
-- **Verification:** `go test -race -cover ./internal/urlguard/... ./internal/checker/...`
-- **Commit message:** `feat(checker): block connections to internal addresses at dial time`
-
-### T-36: Add the SSRF_ALLOW_PRIVATE setting
-- **Phase:** P2 — Management, history, safety
-- **Requirements:** NFR-7, FR-31
-- **Depends on:** T-31
-- **Files:** `internal/config/config.go` (modify), `internal/config/load_test.go` (modify), `.env.example`, `config.example.yaml`
-- **Description:** Add key `SSRF_ALLOW_PRIVATE` (bool, default false) to the registry. It is consumed by T-37 and
-  T-38.
-- **Definition of done:**
-  - [ ] Load test covers default, YAML and env values; examples test passes.
-- **Verification:** `go test -race ./internal/config/...`
-- **Commit message:** `feat(config): add SSRF_ALLOW_PRIVATE setting`
-
-### T-37: Enable the dial guard in the app
-- **Phase:** P2 — Management, history, safety
-- **Requirements:** FR-14 (AC3), NFR-7
-- **Depends on:** T-35, T-36
-- **Files:** `internal/app/app.go` (modify), `internal/app/app_integration_test.go` (modify), `test/e2e/harness_test.go` (modify)
-- **Description:** `app` passes `Blocked = urlguard.IsBlocked` (adapted to `AddrPort`) to the checker unless
-  `SSRF_ALLOW_PRIVATE` is true, in which case it logs WARN at startup. The e2e harness sets `SSRF_ALLOW_PRIVATE=true`
-  (its targets are on 127.0.0.1).
-- **Definition of done:**
+  - [ ] Unit tests of `Control` for blocked/allowed and malformed addresses; `urlguard` coverage ≥ 95 %.
+  - [ ] Config load test covers default, YAML and env values of `SSRF_ALLOW_PRIVATE`; examples test passes.
   - [ ] FR-14 AC3 (integration test in `internal/app`): check of an `httptest` server on 127.0.0.1 succeeds with the flag true and fails with `blocked_address` when false.
   - [ ] WARN log asserted when the flag is true; existing e2e tests still pass.
-- **Verification:** `go test -race -tags integration ./internal/app/...`; `make test-e2e`
-- **Commit message:** `feat(app): enable SSRF dial guard with SSRF_ALLOW_PRIVATE override`
+- **Verification:** `go test -race -cover ./internal/urlguard/... ./internal/checker/... ./internal/config/...`; `go test -race -tags integration ./internal/app/...`; `make test-e2e`
+- **Commit message:** `feat(checker): block internal addresses at dial time with SSRF_ALLOW_PRIVATE override`
 
-### T-38: Reject blocked hosts at registration
+### T-35: Reject blocked hosts at registration
 - **Phase:** P2 — Management, history, safety
 - **Requirements:** FR-3, NFR-7
-- **Depends on:** T-34, T-37, T-23
+- **Depends on:** T-33, T-34, T-23
 - **Files:** `internal/httpapi/sites_validate.go` (modify), `internal/httpapi/sites_test.go` (modify), `internal/app/app.go` (modify), `test/e2e/ssrf_test.go`
 - **Description:** Declare `Resolver` in `httpapi` (SPEC §5.2). After `Normalize` succeeds, `validateCreate` calls
   `urlguard.CheckHost(ctx, deps.Resolver, host, deps.AllowPrivate)` and adds `address_blocked` /
@@ -766,91 +739,55 @@ of them before the affected task starts.
 - **Verification:** `go test -race ./internal/httpapi/...`; `go test -race -tags e2e -run E2E7 ./test/e2e/...`
 - **Commit message:** `feat(httpapi): reject sites whose host resolves to a blocked address`
 
-### T-39: Add retries inside a check
+### T-36: Add retries inside a check with their settings and budget rule
 - **Phase:** P2 — Management, history, safety
-- **Requirements:** FR-12 (AC1–AC3)
-- **Depends on:** T-09
-- **Files:** `internal/checker/checker.go` (modify), `internal/checker/retry_test.go`
-- **Description:** `checker.Config` gains `Retries int` and `RetryDelay time.Duration`. Loop per SPEC §8.3: retry
-  only for `timeout`, `dns`, `connection` or status 500–599; wait `RetryDelay` with `select` on the parent ctx (cancel →
-  return ctx error, result discarded). The result is the last attempt's; `Attempts` = attempts made; `CheckedAt` = start
-  of the first attempt.
+- **Requirements:** FR-12 (AC1–AC3), FR-31 (AC3), FR-1 / FR-6 (budget rule)
+- **Depends on:** T-09, T-31
+- **Files:** `internal/checker/checker.go` (modify), `internal/checker/retry_test.go`, `internal/config/config.go` (modify), `internal/config/validate.go` (modify), `internal/config/validate_test.go` (modify), `.env.example`, `config.example.yaml`, `internal/app/app.go` (modify), `internal/httpapi/sites_validate_test.go` (modify), `test/e2e/harness_test.go` (modify)
+- **Description:**
+  - `checker.Config` gains `Retries int` and `RetryDelay time.Duration`. Loop per SPEC §8.3: retry only for
+    `timeout`, `dns`, `connection` or status 500–599; wait `RetryDelay` with `select` on the parent ctx (cancel → return
+    ctx error, result discarded). The result is the last attempt's; `Attempts` = attempts made; `CheckedAt` = start of
+    the first attempt.
+  - Config keys `CHECK_RETRIES` (0–3, default 1) and `CHECK_RETRY_DELAY` (0–10s, default 2s). The cross-key budget
+    rule for `DEFAULT_TIMEOUT` against `MIN_INTERVAL` now uses them instead of the Stage 1 constant 0.
+  - `app` passes `CHECK_RETRIES`/`CHECK_RETRY_DELAY` to `checker.Config` and to `httpapi.Limits`, so the API budget
+    rule of §7.4.2 uses the real values. The e2e harness sets `CHECK_RETRIES=0` (SPEC §13.3 common setup).
 - **Definition of done:**
   - [ ] AC1: 503 then 200 → success, `attempts = 2`; AC2: 404 → failed, `attempts = 1`; AC3: last attempt stored.
   - [ ] Cancellation during the retry delay returns an error promptly (test with 10 ms delays, no synctest + network mix).
-- **Verification:** `go test -race ./internal/checker/...`
-- **Commit message:** `feat(checker): retry transient failures within a check`
-
-### T-40: Add retry settings and the full budget rule to the configuration
-- **Phase:** P2 — Management, history, safety
-- **Requirements:** FR-12, FR-31 (AC3)
-- **Depends on:** T-31
-- **Files:** `internal/config/config.go` (modify), `internal/config/validate.go` (modify), `internal/config/validate_test.go` (modify), `.env.example`, `config.example.yaml`
-- **Description:** Add `CHECK_RETRIES` (0–3, default 1) and `CHECK_RETRY_DELAY` (0–10s, default 2s). The cross-key
-  budget rule for `DEFAULT_TIMEOUT` against `MIN_INTERVAL` now uses them instead of the Stage 1 constant 0.
-- **Definition of done:**
   - [ ] Validation tests for both keys and for the budget rule with retries (e.g. `DEFAULT_TIMEOUT=10s`, `MIN_INTERVAL=20s`, retries 1, delay 2s → violation); examples test passes.
-- **Verification:** `go test -race ./internal/config/...`
-- **Commit message:** `feat(config): add check retry settings and enforce the timeout budget`
-
-### T-41: Wire retry settings into the checker and the API budget rule
-- **Phase:** P2 — Management, history, safety
-- **Requirements:** FR-12, FR-1 / FR-6 (budget rule)
-- **Depends on:** T-39, T-40
-- **Files:** `internal/app/app.go` (modify), `internal/httpapi/sites_validate_test.go` (modify), `test/e2e/harness_test.go` (modify)
-- **Description:** `app` passes `CHECK_RETRIES`/`CHECK_RETRY_DELAY` to `checker.Config` and to `httpapi.Limits`, so the
-  API budget rule of §7.4.2 uses the real values. The e2e harness sets `CHECK_RETRIES=0` (SPEC §13.3 common setup).
-- **Definition of done:**
   - [ ] Handler test: `timeout_seconds=15`, `interval_seconds=30`, retries 1, delay 2 → `timeout_budget_exceeded`.
   - [ ] `make test-e2e` still green.
-- **Verification:** `go test -race ./internal/httpapi/...`; `make test-e2e`
-- **Commit message:** `feat(app): apply retry settings to checks and the API budget rule`
+- **Verification:** `go test -race ./internal/checker/... ./internal/config/... ./internal/httpapi/...`; `make test-e2e`
+- **Commit message:** `feat(checker): retry transient failures and enforce the timeout budget with retries`
 
-### T-42: Add the incidents migration and domain type
+### T-37: Add incidents: migration, decisions and persistence
 - **Phase:** P2 — Management, history, safety
-- **Requirements:** FR-17 (schema), FR-32
-- **Depends on:** T-12
-- **Files:** `migrations/00002_incidents.sql`, `internal/domain/incident.go`, `internal/storage/postgres/migrate_integration_test.go` (modify)
-- **Description:** Migration creates `incidents` exactly as SPEC §6.3 (partial unique index, both CHECKs, both indexes)
-  with a Down section. `domain.Incident{ID, SiteID, StartedAt, ResolvedAt *time.Time, Cause, CloseReason *string}`.
-  `pgtest.Reset` truncates the new table via `CASCADE`.
+- **Requirements:** FR-17 (AC1–AC3, schema), FR-32, FR-15 (AC2 with incidents)
+- **Depends on:** T-12, T-17, T-19
+- **Files:** `migrations/00002_incidents.sql`, `internal/domain/incident.go`, `internal/storage/postgres/migrate_integration_test.go` (modify), `internal/monitor/evaluate.go` (modify), `internal/monitor/evaluate_test.go` (modify), `internal/storage/postgres/results.go` (modify), `internal/storage/postgres/results_integration_test.go` (modify)
+- **Description:**
+  - Migration creates `incidents` exactly as SPEC §6.3 (partial unique index, both CHECKs, both indexes) with a Down
+    section. `domain.Incident{ID, SiteID, StartedAt, ResolvedAt *time.Time, Cause, CloseReason *string}`.
+    `pgtest.Reset` truncates the new table via `CASCADE`.
+  - `Decision` gains `OpenIncident *IncidentOpen{StartedAt; Cause}` and `CloseIncident *time.Time`. Transition to
+    `down` (rows 3, 6) → open with `StartedAt = streak_started_at` and `Cause = "<error_kind>: <error>"` (≤ 600 bytes);
+    row 9 → close at `streak_started_at` of the success streak.
+  - `RecordResult`, inside the same transaction: on `CloseIncident`, `UPDATE incidents SET resolved_at, close_reason =
+    'recovered' WHERE site_id = $1 AND resolved_at IS NULL`; on `OpenIncident`, `INSERT INTO incidents`.
 - **Definition of done:**
-  - [ ] FR-17 AC3: inserting a second open incident for one site fails with a unique violation (integration test).
-  - [ ] up/down/up test now covers version 2.
-- **Verification:** `go test -race -tags integration ./internal/storage/postgres/... -run 'Migrat|Incident'`
-- **Commit message:** `feat(migrations): add incidents table`
-
-### T-43: Extend Evaluate with incident decisions
-- **Phase:** P2 — Management, history, safety
-- **Requirements:** FR-17 (AC1, AC2)
-- **Depends on:** T-17
-- **Files:** `internal/monitor/evaluate.go` (modify), `internal/monitor/evaluate_test.go` (modify)
-- **Description:** `Decision` gains `OpenIncident *IncidentOpen{StartedAt; Cause}` and `CloseIncident *time.Time`.
-  Transition to `down` (rows 3, 6) → open with `StartedAt = streak_started_at` and `Cause = "<error_kind>: <error>"`
-  (≤ 600 bytes); row 9 → close at `streak_started_at` of the success streak.
-- **Definition of done:**
-  - [ ] Table rows 3, 6, 9 assert incident fields; all other rows assert nil.
-  - [ ] Coverage ≥ 95 %.
-- **Verification:** `go test -race -cover ./internal/monitor/...`
-- **Commit message:** `feat(monitor): decide incident opening and closing`
-
-### T-44: Persist incidents in RecordResult
-- **Phase:** P2 — Management, history, safety
-- **Requirements:** FR-17, FR-15 (AC2 with incidents)
-- **Depends on:** T-42, T-43, T-19
-- **Files:** `internal/storage/postgres/results.go` (modify), `internal/storage/postgres/results_integration_test.go` (modify)
-- **Description:** Inside the same transaction: on `CloseIncident`, `UPDATE incidents SET resolved_at, close_reason =
-  'recovered' WHERE site_id = $1 AND resolved_at IS NULL`; on `OpenIncident`, `INSERT INTO incidents`.
-- **Definition of done:**
+  - [ ] FR-17 AC3: inserting a second open incident for one site fails with a unique violation (integration test); up/down/up test now covers version 2.
+  - [ ] Evaluate table rows 3, 6, 9 assert incident fields; all other rows assert nil; `monitor` coverage ≥ 95 %.
   - [ ] Sequence of results down → up creates one incident with `started_at` = first failed check and `resolved_at` = first successful check, `close_reason = recovered`.
   - [ ] Rollback test still holds with an incident decision present.
-- **Verification:** `go test -race -tags integration -run RecordResult ./internal/storage/postgres/...`
-- **Commit message:** `feat(storage): open and close incidents with check results`
+- **Verification:** `go test -race -cover ./internal/monitor/...`; `go test -race -tags integration -run 'Migrat|Incident|RecordResult' ./internal/storage/postgres/...`
+- **Commit message:** `feat(monitor): open and close incidents with check results`
 
-### T-45: Implement UpdateSite with pause and resume semantics
+### T-38: Implement UpdateSite with pause and resume semantics
 - **Phase:** P2 — Management, history, safety
 - **Requirements:** FR-6 (AC3, AC4), FR-7 (AC1, AC3)
-- **Depends on:** T-44
+- **Depends on:** T-37
 - **Files:** `internal/domain/domain.go` (modify: `SiteUpdate`), `internal/storage/postgres/sites.go` (modify), `internal/storage/postgres/update_integration_test.go`
 - **Description:** `domain.SiteUpdate` has pointer fields `Name`, `IntervalSeconds`, `TimeoutSeconds`, `Enabled`.
   `UpdateSite(ctx, id, u, now)` in one transaction with `SELECT … FOR UPDATE`: empty update → return unchanged
@@ -862,24 +799,10 @@ of them before the affected task starts.
 - **Verification:** `go test -race -tags integration -run Update ./internal/storage/postgres/...`
 - **Commit message:** `feat(storage): update sites with pause and resume semantics`
 
-### T-46: Implement DeleteSite and the site limit
-- **Phase:** P2 — Management, history, safety
-- **Requirements:** FR-8 (AC2), FR-9 (AC1)
-- **Depends on:** T-45
-- **Files:** `internal/storage/postgres/sites.go` (modify), `internal/storage/postgres/delete_integration_test.go`
-- **Description:** `DeleteSite` → `DELETE … RETURNING id`; no row → `ErrNotFound`; cascade removes checks and
-  incidents. `CreateSite` enforces `maxSites > 0` race-free: in its transaction take
-  `pg_advisory_xact_lock(<const>)`, `SELECT count(*)`, and return `domain.ErrLimitReached` when `count ≥ maxSites`.
-- **Definition of done:**
-  - [ ] FR-8 AC2: counts of `checks` and `incidents` for the site are 0 after delete (notifications added in T-67).
-  - [ ] FR-9: creating site `max+1` → `ErrLimitReached`; 10 concurrent creates with `max=5` create exactly 5.
-- **Verification:** `go test -race -tags integration -run 'Delete|Limit' ./internal/storage/postgres/...`
-- **Commit message:** `feat(storage): delete sites with cascade and enforce the site limit`
-
-### T-47: Add the PATCH /api/v1/sites/{id} handler
+### T-39: Add the PATCH /api/v1/sites/{id} handler
 - **Phase:** P2 — Management, history, safety
 - **Requirements:** FR-6 (AC1–AC4), FR-7 (AC1, AC3)
-- **Depends on:** T-45, T-41
+- **Depends on:** T-38, T-36
 - **Files:** `internal/httpapi/sites_patch.go`, `internal/httpapi/sites_patch_test.go`, `internal/httpapi/router.go` (modify)
 - **Description:** Decode the body into `map[string]json.RawMessage` (still strict: malformed/trailing → `invalid_json`);
   unknown key → `invalid_json`; `url` present → field error `immutable`; any JSON `null` → `null_not_allowed`; then
@@ -891,122 +814,94 @@ of them before the affected task starts.
 - **Verification:** `go test -race -cover ./internal/httpapi/...`
 - **Commit message:** `feat(httpapi): add PATCH endpoint with merge semantics`
 
-### T-48: Add the DELETE handler and site-limit error mapping
+### T-40: Add site deletion and the site limit end to end
 - **Phase:** P2 — Management, history, safety
-- **Requirements:** FR-8 (AC1), FR-9 (AC1)
-- **Depends on:** T-46, T-47
-- **Files:** `internal/httpapi/sites.go` (modify), `internal/httpapi/sites_test.go` (modify)
-- **Description:** `DELETE /api/v1/sites/{id}` → 204 with empty body, `ErrNotFound` → `404 site_not_found`. `POST`
-  passes `Limits.MaxSites` (0 = unlimited until T-49) to `CreateSite` and maps `ErrLimitReached` →
-  `409 site_limit_reached`.
+- **Requirements:** FR-8 (AC1, AC2), FR-9 (AC1), FR-31
+- **Depends on:** T-38, T-39, T-31
+- **Files:** `internal/storage/postgres/sites.go` (modify), `internal/storage/postgres/delete_integration_test.go`, `internal/httpapi/sites.go` (modify), `internal/httpapi/sites_test.go` (modify), `internal/config/config.go` (modify), `internal/config/validate_test.go` (modify), `.env.example`, `config.example.yaml`, `internal/app/app.go` (modify)
+- **Description:**
+  - Store: `DeleteSite` → `DELETE … RETURNING id`; no row → `ErrNotFound`; cascade removes checks and incidents.
+    `CreateSite` enforces `maxSites > 0` race-free: in its transaction take `pg_advisory_xact_lock(<const>)`,
+    `SELECT count(*)`, and return `domain.ErrLimitReached` when `count ≥ maxSites`.
+  - API: `DELETE /api/v1/sites/{id}` → 204 with empty body, `ErrNotFound` → `404 site_not_found`. `POST` passes
+    `Limits.MaxSites` to `CreateSite` and maps `ErrLimitReached` → `409 site_limit_reached`.
+  - Config key `MAX_SITES` (1–100000, default 1000); `app` puts it into `httpapi.Limits.MaxSites`.
 - **Definition of done:**
+  - [ ] FR-8 AC2: counts of `checks` and `incidents` for the site are 0 after delete (notifications added in T-51).
+  - [ ] FR-9: creating site `max+1` → `ErrLimitReached`; 10 concurrent creates with `max=5` create exactly 5.
   - [ ] Handler tests: 204 then 404 on the second call; 409 `site_limit_reached` from a fake repository.
-- **Verification:** `go test -race -cover ./internal/httpapi/...`
-- **Commit message:** `feat(httpapi): add DELETE endpoint and site limit error`
+  - [ ] Validation test for `MAX_SITES`; examples test passes; app passes the value (covered by the e2e check in T-44).
+- **Verification:** `go test -race -tags integration -run 'Delete|Limit' ./internal/storage/postgres/...`; `go test -race -cover ./internal/httpapi/... ./internal/config/...`; `make test-integration`
+- **Commit message:** `feat(httpapi): delete sites and enforce the MAX_SITES limit`
 
-### T-49: Add the MAX_SITES setting
-- **Phase:** P2 — Management, history, safety
-- **Requirements:** FR-9, FR-31
-- **Depends on:** T-48, T-31
-- **Files:** `internal/config/config.go` (modify), `internal/config/validate_test.go` (modify), `.env.example`, `config.example.yaml`, `internal/app/app.go` (modify)
-- **Description:** Add key `MAX_SITES` (1–100000, default 1000); `app` puts it into `httpapi.Limits.MaxSites`.
-- **Definition of done:**
-  - [ ] Validation test for `MAX_SITES`; examples test passes; app passes the value (covered by the e2e check in T-56).
-- **Verification:** `go test -race ./internal/config/...`; `make test-integration`
-- **Commit message:** `feat(config): add MAX_SITES setting`
-
-### T-50: Implement check and incident history queries
+### T-41: Add check and incident history
 - **Phase:** P2 — Management, history, safety
 - **Requirements:** FR-24 (AC1, AC2), FR-26 (AC1–AC3)
-- **Depends on:** T-44
-- **Files:** `internal/storage/postgres/history.go`, `internal/storage/postgres/history_integration_test.go`
-- **Description:** `ListChecks(ctx, siteID, from, to, page)`: `checked_at >= from AND checked_at < to`, keyset
-  `(checked_at, id) < (cursor.T, cursor.ID)`, `ORDER BY checked_at DESC, id DESC`, `LIMIT page.Limit`.
-  `ListIncidents(ctx, siteID, open *bool, page)`: optional `resolved_at IS [NOT] NULL`, keyset on
-  `(started_at, id)` descending. Missing site → `ErrNotFound` (checked with `EXISTS` first).
+- **Depends on:** T-37, T-23
+- **Files:** `internal/storage/postgres/history.go`, `internal/storage/postgres/history_integration_test.go`, `internal/httpapi/history.go`, `internal/httpapi/history_test.go`, `internal/httpapi/router.go` (modify)
+- **Description:**
+  - Store: `ListChecks(ctx, siteID, from, to, page)`: `checked_at >= from AND checked_at < to`, keyset
+    `(checked_at, id) < (cursor.T, cursor.ID)`, `ORDER BY checked_at DESC, id DESC`, `LIMIT page.Limit`.
+    `ListIncidents(ctx, siteID, open *bool, page)`: optional `resolved_at IS [NOT] NULL`, keyset on
+    `(started_at, id)` descending. Missing site → `ErrNotFound` (checked with `EXISTS` first).
+  - API: declare `HistoryRepository` (SPEC §5.2). `GET /api/v1/sites/{id}/checks` with `from`/`to` defaults
+    (`to = now`, `from = to − 24h`), `from ≥ to` → `400 invalid_query_param`, cursor `{"t","id"}`.
+    `GET /api/v1/sites/{id}/incidents` with `open` filter and `duration_seconds = floor(resolved − started)` (null when
+    open). Views per §7.4.6 and §7.4.8.
 - **Definition of done:**
   - [ ] FR-24 AC2: 250 checks, limit 100 (101 requested) → 100/100/50, no duplicates, ties on `checked_at` handled by `id`.
   - [ ] FR-26 AC3: 7 incidents, limit 3 → 3/3/1; `open=true` returns only open ones.
-- **Verification:** `go test -race -tags integration -run 'ListChecks|ListIncidents' ./internal/storage/postgres/...`
-- **Commit message:** `feat(storage): query check and incident history with keyset pagination`
+  - [ ] Fake-repo handler tests for every query error, defaults, 404, cursor round-trip, and `duration_seconds = 182` for 08:12:00 → 08:15:02.
+- **Verification:** `go test -race -tags integration -run 'ListChecks|ListIncidents' ./internal/storage/postgres/...`; `go test -race -cover ./internal/httpapi/...`
+- **Commit message:** `feat(httpapi): add check and incident history with keyset pagination`
 
-### T-51: Implement the uptime statistics query
+### T-42: Add the uptime report
 - **Phase:** P2 — Management, history, safety
-- **Requirements:** FR-25 (AC2–AC4)
-- **Depends on:** T-50
-- **Files:** `internal/domain/domain.go` (modify: `UptimeStats`), `internal/storage/postgres/uptime.go`, `internal/storage/postgres/uptime_integration_test.go`
-- **Description:** `Uptime(ctx, siteID, from, to, now)` returns `domain.UptimeStats` in at most two queries:
-  counts, `round(100.0 * succ / total, 3)` (NULL when 0), `avg` and `percentile_cont(0.95)` of `response_time_ms` over
-  successful checks (rounded, NULL if none); incidents overlapping `[from, to)` (`incident_count`) and the sum of
-  `least(coalesce(resolved_at, least(now,to)), to) − greatest(started_at, from)` floored to seconds
-  (`downtime_seconds`).
+- **Requirements:** FR-25 (AC1–AC4)
+- **Depends on:** T-41
+- **Files:** `internal/domain/domain.go` (modify: `UptimeStats`), `internal/storage/postgres/uptime.go`, `internal/storage/postgres/uptime_integration_test.go`, `internal/httpapi/uptime.go`, `internal/httpapi/uptime_test.go`, `internal/httpapi/router.go` (modify)
+- **Description:**
+  - Store: `Uptime(ctx, siteID, from, to, now)` returns `domain.UptimeStats` in at most two queries: counts,
+    `round(100.0 * succ / total, 3)` (NULL when 0), `avg` and `percentile_cont(0.95)` of `response_time_ms` over
+    successful checks (rounded, NULL if none); incidents overlapping `[from, to)` (`incident_count`) and the sum of
+    `least(coalesce(resolved_at, least(now,to)), to) − greatest(started_at, from)` floored to seconds
+    (`downtime_seconds`).
+  - API: `GET /api/v1/sites/{id}/uptime`: `period` ∈ {1h, 24h, 7d, 30d} ending now, or `from`+`to` (both required if
+    either is given); both forms → 400; neither → `period=24h`; `to > now` clamped to now; `from ≥ to` → 400.
+    Response per §7.4.7.
 - **Definition of done:**
   - [ ] FR-25 AC2: 997 successes + 3 failures → 99.7; 0 checks → null percent.
   - [ ] AC3: open incident and incidents straddling both ends; AC4: avg/p95 over successes only, null if none.
-- **Verification:** `go test -race -tags integration -run Uptime ./internal/storage/postgres/...`
-- **Commit message:** `feat(storage): compute uptime statistics for a time range`
-
-### T-52: Add checks and incidents history endpoints
-- **Phase:** P2 — Management, history, safety
-- **Requirements:** FR-24 (AC1), FR-26 (AC1, AC2)
-- **Depends on:** T-50, T-23
-- **Files:** `internal/httpapi/history.go`, `internal/httpapi/history_test.go`, `internal/httpapi/router.go` (modify)
-- **Description:** Declare `HistoryRepository` (SPEC §5.2). `GET /api/v1/sites/{id}/checks` with `from`/`to` defaults
-  (`to = now`, `from = to − 24h`), `from ≥ to` → `400 invalid_query_param`, cursor `{"t","id"}`.
-  `GET /api/v1/sites/{id}/incidents` with `open` filter and `duration_seconds = floor(resolved − started)` (null when
-  open). Views per §7.4.6 and §7.4.8.
-- **Definition of done:**
-  - [ ] Fake-repo tests for every query error, defaults, 404, cursor round-trip, and `duration_seconds = 182` for 08:12:00 → 08:15:02.
-- **Verification:** `go test -race -cover ./internal/httpapi/...`
-- **Commit message:** `feat(httpapi): add check and incident history endpoints`
-
-### T-53: Add the uptime endpoint
-- **Phase:** P2 — Management, history, safety
-- **Requirements:** FR-25 (AC1)
-- **Depends on:** T-51, T-52
-- **Files:** `internal/httpapi/uptime.go`, `internal/httpapi/uptime_test.go`, `internal/httpapi/router.go` (modify)
-- **Description:** `GET /api/v1/sites/{id}/uptime`: `period` ∈ {1h, 24h, 7d, 30d} ending now, or `from`+`to` (both
-  required if either is given); both forms → 400; neither → `period=24h`; `to > now` clamped to now; `from ≥ to` →
-  400. Response per §7.4.7.
-- **Definition of done:**
-  - [ ] Tests for every parameter combination and the response shape (nulls included).
-- **Verification:** `go test -race -cover ./internal/httpapi/...`
+  - [ ] Handler tests for every parameter combination and the response shape (nulls included).
+- **Verification:** `go test -race -tags integration -run Uptime ./internal/storage/postgres/...`; `go test -race -cover ./internal/httpapi/...`
 - **Commit message:** `feat(httpapi): add uptime report endpoint`
 
-### T-54: Add request ID, access log and panic recovery middleware
+### T-43: Add request middleware and input hardening
 - **Phase:** P2 — Management, history, safety
-- **Requirements:** FR-34 (AC1–AC3), NFR-11
-- **Depends on:** T-23, T-24
-- **Files:** `internal/httpapi/middleware.go`, `internal/httpapi/middleware_test.go`, `internal/httpapi/router.go` (modify)
-- **Description:** Chain (outermost first): request ID (reuse `X-Request-ID` matching `^[A-Za-z0-9_-]{1,64}$`, else 16
-  random bytes from `crypto/rand` hex-encoded; set response header; store in context so `Problem.request_id` is
-  filled), recover (panic → `500 internal_error`, ERROR log with stack), access log (one INFO `http request` with
-  `method`, `route` = `r.Pattern` or `unmatched`, `status`, `duration_ms`, `bytes`, `request_id`) via a status/bytes
-  capturing `ResponseWriter`.
+- **Requirements:** FR-34 (AC1–AC3), NFR-11, NFR-8
+- **Depends on:** T-23, T-24, T-39
+- **Files:** `internal/httpapi/middleware.go`, `internal/httpapi/middleware_test.go`, `internal/httpapi/router.go` (modify), `internal/httpapi/json.go` (modify), `internal/httpapi/hardening_test.go`
+- **Description:**
+  - Chain (outermost first): request ID (reuse `X-Request-ID` matching `^[A-Za-z0-9_-]{1,64}$`, else 16 random bytes
+    from `crypto/rand` hex-encoded; set response header; store in context so `Problem.request_id` is filled), recover
+    (panic → `500 internal_error`, ERROR log with stack), access log (one INFO `http request` with `method`, `route` =
+    `r.Pattern` or `unmatched`, `status`, `duration_ms`, `bytes`, `request_id`) via a status/bytes capturing
+    `ResponseWriter`.
+  - `POST`/`PATCH` require `Content-Type: application/json` (parsed with `mime.ParseMediaType`, charset allowed) → else
+    `415 unsupported_media_type`. Bodies are wrapped in `http.MaxBytesReader(64 KiB)`; `*http.MaxBytesError` →
+    `413 payload_too_large`.
 - **Definition of done:**
   - [ ] Tests: valid ID reused, invalid replaced (32 hex chars), header on every response including 404/405; problem body contains it.
   - [ ] Panicking handler → 500 JSON, ERROR log with stack, next request served.
   - [ ] Access log line fields asserted from a captured JSON handler.
-- **Verification:** `go test -race -cover ./internal/httpapi/...`
-- **Commit message:** `feat(httpapi): add request IDs, access logging and panic recovery`
-
-### T-55: Enforce request body limit and content type
-- **Phase:** P2 — Management, history, safety
-- **Requirements:** NFR-8
-- **Depends on:** T-47, T-54
-- **Files:** `internal/httpapi/json.go` (modify), `internal/httpapi/hardening_test.go`
-- **Description:** `POST`/`PATCH` require `Content-Type: application/json` (parsed with `mime.ParseMediaType`,
-  charset allowed) → else `415 unsupported_media_type`. Bodies are wrapped in `http.MaxBytesReader(64 KiB)`;
-  `*http.MaxBytesError` → `413 payload_too_large`.
-- **Definition of done:**
   - [ ] Tests: missing / `text/plain` content type → 415; `application/json; charset=utf-8` accepted; 64 KiB + 1 → 413.
-- **Verification:** `go test -race ./internal/httpapi/...`
-- **Commit message:** `feat(httpapi): enforce JSON content type and 64 KiB body limit`
+- **Verification:** `go test -race -cover ./internal/httpapi/...`
+- **Commit message:** `feat(httpapi): add request IDs, access logging, panic recovery and body limits`
 
-### T-56: Add Stage 2 e2e scenarios and update the README
+### T-44: Add Stage 2 e2e scenarios and update the README
 - **Phase:** P2 — Management, history, safety
 - **Requirements:** FR-7 (AC2), FR-17, FR-25 (e2e), E2E-2 (Stage 2 part)
-- **Depends on:** T-38, T-49, T-53, T-55
+- **Depends on:** T-35, T-40, T-42, T-43
 - **Files:** `test/e2e/stage2_test.go`, `README.md` (modify)
 - **Description:** E2E-2 Stage 2 part: after outage and recovery there is exactly one incident with
   `close_reason = recovered`, and `/uptime?period=1h` counts equal `SELECT count(*)` from `checks`. FR-7 AC2: a paused
@@ -1021,111 +916,88 @@ of them before the affected task starts.
 
 ### Phase P3 — Telegram notifications (Stage 3)
 
-### T-57: Add the notifications migration and domain types
+### T-45: Add the notifications schema and flapping/notification decisions
 - **Phase:** P3 — Telegram notifications
-- **Requirements:** FR-19 (schema), FR-32
-- **Depends on:** T-42
-- **Files:** `migrations/00003_notifications.sql`, `internal/domain/notification.go`, `internal/storage/postgres/migrate_integration_test.go` (modify)
-- **Description:** Migration creates `notifications` exactly as SPEC §6.4 (both partial indexes, FKs with
-  `ON DELETE CASCADE` / `SET NULL`), with Down. `domain.NotificationKind` (`down`, `up`, `flapping_start`,
-  `flapping_end`, `Valid()`) and `domain.Notification{ID, SiteID, IncidentID *int64, Kind, Message, State, Attempts,
-  NextAttemptAt, LastError *string, CreatedAt, SentAt *time.Time}`.
+- **Requirements:** FR-19 (schema, AC1), FR-18 (AC1–AC4), FR-32
+- **Depends on:** T-37
+- **Files:** `migrations/00003_notifications.sql`, `internal/domain/notification.go`, `internal/storage/postgres/migrate_integration_test.go` (modify), `internal/monitor/evaluate.go` (modify), `internal/monitor/evaluate_flap_test.go`
+- **Description:**
+  - Migration creates `notifications` exactly as SPEC §6.4 (both partial indexes, FKs with `ON DELETE CASCADE` /
+    `SET NULL`), with Down. `domain.NotificationKind` (`down`, `up`, `flapping_start`, `flapping_end`, `Valid()`) and
+    `domain.Notification{ID, SiteID, IncidentID *int64, Kind, Message, State, Attempts, NextAttemptAt, LastError
+    *string, CreatedAt, SentAt *time.Time}`.
+  - `Policy` gains `FlapThreshold`, `FlapWindow`; `Decision` gains `Notification *domain.NotificationKind` (final shape
+    = SPEC §5.2). Rules of SPEC §8.6 and §9.1: transition + not flapping + `transitionsInWindow + 1 ≥ FlapThreshold` →
+    `flapping = true`, `flapping_start`; transition while flapping → no notification; no transition + flapping +
+    `StatusChangedAt ≤ CheckedAt − FlapWindow` → `flapping = false`, `flapping_end`; otherwise `down` for rows 3/6, `up`
+    for row 9, none for `unknown → up`. `FlapThreshold = 0` disables detection. At most one notification per check.
 - **Definition of done:**
   - [ ] up/down/up integration test covers version 3; `Valid()` table test.
-- **Verification:** `go test -race -tags integration -run Migrat ./internal/storage/postgres/...`; `go test -race ./internal/domain/...`
-- **Commit message:** `feat(migrations): add notifications outbox table`
+  - [ ] The §8.6 example timeline is a table test (10:00 … 10:52) with the expected notifications.
+  - [ ] AC4 (threshold 0) and `unknown → up` / `unknown → down` cases covered; `monitor` coverage ≥ 95 %.
+- **Verification:** `go test -race -tags integration -run Migrat ./internal/storage/postgres/...`; `go test -race -cover ./internal/domain/... ./internal/monitor/...`
+- **Commit message:** `feat(monitor): add notifications table and decide flapping and notifications`
 
-### T-58: Render down and up messages from embedded templates
+### T-46: Render notification messages from embedded templates
 - **Phase:** P3 — Telegram notifications
-- **Requirements:** FR-22 (down, up), FR-19 (AC2 rendering input)
-- **Depends on:** T-57
-- **Files:** `internal/notify/templates/messages.tmpl`, `internal/notify/render.go`, `internal/notify/render_test.go`, `internal/notify/testdata/down.golden`, `internal/notify/testdata/up.golden`
+- **Requirements:** FR-22 (AC1), FR-19 (AC2 rendering input)
+- **Depends on:** T-45
+- **Files:** `internal/notify/templates/messages.tmpl`, `internal/notify/render.go`, `internal/notify/render_test.go`, `internal/notify/testdata/down.golden`, `internal/notify/testdata/up.golden`, `internal/notify/testdata/flapping_start.golden`, `internal/notify/testdata/flapping_end.golden`, `internal/notify/testdata/down_escaped.golden`
 - **Description:** One embedded `text/template` file with a `{{define "<kind>"}}` block per kind (still
-  `templates/*.tmpl`), reproducing SPEC §9.3 byte-for-byte without trailing newline (trim markers reviewed).
+  `templates/*.tmpl`) for `down`, `up`, `flapping_start`, `flapping_end`, reproducing SPEC §9.3 byte-for-byte without
+  trailing newline (trim markers reviewed); flapping blocks fill `{n}`, `{FLAP_WINDOW}`, `{STATUS}` as `UP`/`DOWN`.
   `Render(kind, MessageData) (string, error)`: `html.EscapeString` for name/url/reason, UTC format
   `2006-01-02 15:04:05 UTC`, `Duration.Round(time.Second).String()`, reason truncated to 300 bytes, result ≤ 4096
   chars. Golden tests support an `-update` flag.
 - **Definition of done:**
-  - [ ] `down.golden` equals the §9.3 example exactly; `up.golden` matches its template; no trailing newline asserted.
+  - [ ] `down.golden` equals the §9.3 example exactly; no trailing newline asserted.
+  - [ ] Golden tests for all 4 kinds plus the escaping case (site named `<b>&`) pass (FR-22 AC1).
 - **Verification:** `go test -race -run Render ./internal/notify/...`
-- **Commit message:** `feat(notify): render down and up messages from embedded templates`
+- **Commit message:** `feat(notify): render notification messages from embedded templates`
 
-### T-59: Add flapping templates and the HTML-escaping golden
+### T-47: Enqueue notifications in RecordResult and wire flapping settings
 - **Phase:** P3 — Telegram notifications
-- **Requirements:** FR-22 (AC1 complete)
-- **Depends on:** T-58
-- **Files:** `internal/notify/templates/messages.tmpl` (modify), `internal/notify/render_test.go` (modify), `internal/notify/testdata/flapping_start.golden`, `internal/notify/testdata/flapping_end.golden`, `internal/notify/testdata/down_escaped.golden`
-- **Description:** Add `flapping_start` and `flapping_end` blocks per §9.3 (`{n}`, `{FLAP_WINDOW}`, `{STATUS}` as
-  `UP`/`DOWN`) and a golden for a site named `<b>&` proving HTML escaping.
-- **Definition of done:**
-  - [ ] Golden tests for all 4 kinds plus the escaping case pass (FR-22 AC1).
-- **Verification:** `go test -race -run Render ./internal/notify/...`
-- **Commit message:** `feat(notify): add flapping message templates`
-
-### T-60: Extend Evaluate with flapping and notification decisions
-- **Phase:** P3 — Telegram notifications
-- **Requirements:** FR-18 (AC1–AC4), FR-19 (AC1)
-- **Depends on:** T-43, T-57
-- **Files:** `internal/monitor/evaluate.go` (modify), `internal/monitor/evaluate_flap_test.go`
-- **Description:** `Policy` gains `FlapThreshold`, `FlapWindow`; `Decision` gains `Notification
-  *domain.NotificationKind` (final shape = SPEC §5.2). Rules of SPEC §8.6 and §9.1: transition + not flapping +
-  `transitionsInWindow + 1 ≥ FlapThreshold` → `flapping = true`, `flapping_start`; transition while flapping → no
-  notification; no transition + flapping + `StatusChangedAt ≤ CheckedAt − FlapWindow` → `flapping = false`,
-  `flapping_end`; otherwise `down` for rows 3/6, `up` for row 9, none for `unknown → up`. `FlapThreshold = 0`
-  disables detection. At most one notification per check.
-- **Definition of done:**
-  - [ ] The §8.6 example timeline is a table test (10:00 … 10:52) with the expected notifications.
-  - [ ] AC4 (threshold 0) and `unknown → up` / `unknown → down` cases covered; coverage ≥ 95 %.
-- **Verification:** `go test -race -cover ./internal/monitor/...`
-- **Commit message:** `feat(monitor): detect flapping and decide notifications`
-
-### T-61: Persist notifications and flapping in RecordResult
-- **Phase:** P3 — Telegram notifications
-- **Requirements:** FR-19 (AC1, AC2), FR-18 (transition counting), FR-15 (AC2)
-- **Depends on:** T-59, T-60, T-44
-- **Files:** `internal/storage/postgres/results.go` (modify), `internal/storage/postgres/results_integration_test.go` (modify), `internal/monitor/processor.go` (modify), `internal/monitor/processor_test.go` (modify)
-- **Description:** Store: when `flapWindow > 0`, count transitions from `incidents` per SPEC §6.5 before calling `eval`;
-  when `Decision.Notification` is set, insert into `notifications` (`state='pending'`, `next_attempt_at = created_at
-  = clock.Now()`, `incident_id` = opened/closed incident) with the rendered message, in the same transaction.
-  Processor: gains a `Render func(domain.NotificationKind, notify.MessageData) (string, error)` field (injected by
-  `app`) and builds `MessageData` inside the eval closure; render errors abort the transaction.
+- **Requirements:** FR-19 (AC1, AC2), FR-18 (transition counting), FR-15 (AC2), FR-31
+- **Depends on:** T-45, T-46, T-37
+- **Files:** `internal/storage/postgres/results.go` (modify), `internal/storage/postgres/results_integration_test.go` (modify), `internal/monitor/processor.go` (modify), `internal/monitor/processor_test.go` (modify), `internal/config/config.go` (modify), `internal/config/validate_test.go` (modify), `.env.example`, `config.example.yaml`, `internal/app/app.go` (modify)
+- **Description:**
+  - Store: when `flapWindow > 0`, count transitions from `incidents` per SPEC §6.5 before calling `eval`; when
+    `Decision.Notification` is set, insert into `notifications` (`state='pending'`, `next_attempt_at = created_at =
+    clock.Now()`, `incident_id` = opened/closed incident) with the rendered message, in the same transaction.
+  - Processor: gains a `Render func(domain.NotificationKind, notify.MessageData) (string, error)` field (injected by
+    `app`) and builds `MessageData` inside the eval closure; render errors abort the transaction.
+  - Config keys `FLAP_THRESHOLD` (0 or 2–20, default 4) and `FLAP_WINDOW` (1m–24h, default 30m). `app` builds the full
+    `monitor.Policy`, passes `flapWindow` to the processor, and injects `notify.Render`. e2e common config sets
+    `FLAP_THRESHOLD=0`.
 - **Definition of done:**
   - [ ] Integration: `unknown → down` creates one `down` row; `unknown → up` creates none; renaming the site after enqueue leaves `message` unchanged (FR-19 AC2).
   - [ ] Integration: 4 transitions within the window produce `flapping_start` instead of the 4th transition message.
-- **Verification:** `go test -race -tags integration -run RecordResult ./internal/storage/postgres/...`; `go test -race -cover ./internal/monitor/...`
+  - [ ] Validation tests incl. `FLAP_THRESHOLD=1` rejected; examples test passes; `make test-e2e` still green.
+- **Verification:** `go test -race -tags integration -run RecordResult ./internal/storage/postgres/...`; `go test -race -cover ./internal/monitor/... ./internal/config/...`; `make test-e2e`
 - **Commit message:** `feat(storage): enqueue notifications in the result transaction`
 
-### T-62: Add flapping configuration and wire policy and rendering
+### T-48: Implement backoff, notifier errors and the log notifier
 - **Phase:** P3 — Telegram notifications
-- **Requirements:** FR-18, FR-31
-- **Depends on:** T-61
-- **Files:** `internal/config/config.go` (modify), `internal/config/validate_test.go` (modify), `.env.example`, `config.example.yaml`, `internal/app/app.go` (modify)
-- **Description:** Add `FLAP_THRESHOLD` (0 or 2–20, default 4) and `FLAP_WINDOW` (1m–24h, default 30m). `app` builds
-  the full `monitor.Policy`, passes `flapWindow` to the processor, and injects `notify.Render`. e2e common config sets
-  `FLAP_THRESHOLD=0`.
-- **Definition of done:**
-  - [ ] Validation tests incl. `FLAP_THRESHOLD=1` rejected; examples test passes; `make test-e2e` still green.
-- **Verification:** `go test -race ./internal/config/...`; `make test-e2e`
-- **Commit message:** `feat(config): add flapping settings and wire notification rendering`
-
-### T-63: Implement backoff and notifier error types
-- **Phase:** P3 — Telegram notifications
-- **Requirements:** FR-21 (AC1 backoff), NFR-5
-- **Depends on:** T-57
-- **Files:** `internal/notify/backoff.go`, `internal/notify/errors.go`, `internal/notify/backoff_test.go`
-- **Description:** `Backoff(n int, base, max time.Duration, rnd func() float64) time.Duration` =
-  `min(base × 2^(n−1) × J, max)` with `J ∈ [0.8, 1.2]` applied before the cap; overflow-safe for large `n`.
-  `Notifier` interface (SPEC §5.2), `PermanentError{Status int; Description string}` and `RetryAfterError{After
-  time.Duration}` with `Error()` strings used for `last_error` (`telegram <code>: <description>`).
+- **Requirements:** FR-21 (AC1 backoff), FR-23 (AC1), NFR-5
+- **Depends on:** T-45
+- **Files:** `internal/notify/backoff.go`, `internal/notify/errors.go`, `internal/notify/backoff_test.go`, `internal/notify/log.go`, `internal/notify/log_test.go`
+- **Description:**
+  - `Backoff(n int, base, max time.Duration, rnd func() float64) time.Duration` = `min(base × 2^(n−1) × J, max)` with
+    `J ∈ [0.8, 1.2]` applied before the cap; overflow-safe for large `n`.
+  - `Notifier` interface (SPEC §5.2), `PermanentError{Status int; Description string}` and `RetryAfterError{After
+    time.Duration}` with `Error()` strings used for `last_error` (`telegram <code>: <description>`).
+  - `WithMeta(ctx, kind, siteID)` / `metaFrom(ctx)` carry notification metadata (S-2). `LogNotifier.Send` writes one
+    INFO line `msg="notification"` with `kind`, `site_id`, `text`, and returns nil.
 - **Definition of done:**
   - [ ] Nominal sequence 5s,10s,20s,40s,80s,160s,300s,300s with `J=1`; bounds hold for `J` at 0.8 and 1.2; never exceeds max; `n=100` does not overflow.
-- **Verification:** `go test -race ./internal/notify/... -run Backoff`
-- **Commit message:** `feat(notify): add jittered exponential backoff and notifier errors`
+  - [ ] Log notifier test captures the JSON log line and asserts all fields; `Send` returns nil.
+- **Verification:** `go test -race ./internal/notify/... -run 'Backoff|Log'`
+- **Commit message:** `feat(notify): add backoff, notifier errors and the log notifier`
 
-### T-64: Implement the Telegram notifier
+### T-49: Implement the Telegram notifier
 - **Phase:** P3 — Telegram notifications
 - **Requirements:** FR-20 (AC1, AC3), FR-21 (AC2, AC3 mapping), NFR-9 (Telegram token)
-- **Depends on:** T-63
+- **Depends on:** T-48
 - **Files:** `internal/notify/telegram.go`, `internal/notify/telegram_test.go`
 - **Description:** `Telegram{apiURL, token, chatID string; client *http.Client}` with `Send(ctx, text)` doing `POST
   {apiURL}/bot{token}/sendMessage` with JSON `{"chat_id","text","parse_mode":"HTML","link_preview_options":
@@ -1139,22 +1011,10 @@ of them before the affected task starts.
 - **Verification:** `go test -race ./internal/notify/... -run Telegram`
 - **Commit message:** `feat(notify): add Telegram Bot API notifier with token redaction`
 
-### T-65: Implement the log notifier and context metadata
-- **Phase:** P3 — Telegram notifications
-- **Requirements:** FR-23 (AC1)
-- **Depends on:** T-63
-- **Files:** `internal/notify/log.go`, `internal/notify/log_test.go`
-- **Description:** `WithMeta(ctx, kind, siteID)` / `metaFrom(ctx)` carry notification metadata (S-2). `LogNotifier.Send`
-  writes one INFO line `msg="notification"` with `kind`, `site_id`, `text`, and returns nil.
-- **Definition of done:**
-  - [ ] Test captures the JSON log line and asserts all fields; `Send` returns nil.
-- **Verification:** `go test -race ./internal/notify/... -run Log`
-- **Commit message:** `feat(notify): add log notifier for disabled Telegram mode`
-
-### T-66: Implement the notification dispatcher
+### T-50: Implement the notification dispatcher
 - **Phase:** P3 — Telegram notifications
 - **Requirements:** FR-20 (AC2), FR-21 (AC1–AC5), NFR-5, NFR-11
-- **Depends on:** T-63, T-65
+- **Depends on:** T-48
 - **Files:** `internal/notify/dispatcher.go`, `internal/notify/dispatcher_test.go`
 - **Description:** Declare `Outbox` and `Outcome` (SPEC §5.2). `Dispatcher.Run(ctx)` loops: `WithNextPending` with a
   closure that (a) returns "not due" (`Attempted=false`, unchanged) when `next_attempt_at > now` — the loop then
@@ -1169,10 +1029,10 @@ of them before the affected task starts.
 - **Verification:** `go test -race -cover ./internal/notify/...`
 - **Commit message:** `feat(notify): deliver outbox notifications in strict FIFO order`
 
-### T-67: Implement the Postgres outbox
+### T-51: Implement the Postgres outbox
 - **Phase:** P3 — Telegram notifications
 - **Requirements:** FR-21 (AC6 store part), FR-8 (AC2 notifications), NFR-4
-- **Depends on:** T-66, T-61
+- **Depends on:** T-50, T-47
 - **Files:** `internal/storage/postgres/outbox.go`, `internal/storage/postgres/outbox_integration_test.go`
 - **Description:** `WithNextPending`: begin; `SELECT … FROM notifications WHERE state='pending' ORDER BY id LIMIT 1 FOR
   UPDATE SKIP LOCKED`; none → commit, `ok=false`; call `fn`; `UPDATE` state, `attempts = attempts + 1` iff
@@ -1183,38 +1043,29 @@ of them before the affected task starts.
 - **Verification:** `go test -race -tags integration -run 'Outbox|Delete' ./internal/storage/postgres/...`
 - **Commit message:** `feat(storage): implement transactional outbox for notifications`
 
-### T-68: Add notification configuration keys
+### T-52: Add notification settings and wire notifications into the application
 - **Phase:** P3 — Telegram notifications
-- **Requirements:** FR-23 (AC2), FR-31 (AC3), NFR-9 (Telegram token)
-- **Depends on:** T-62
-- **Files:** `internal/config/config.go` (modify), `internal/config/validate.go` (modify: cross-key rules), `internal/config/validate_test.go` (modify), `.env.example`, `config.example.yaml`
-- **Description:** Add `TELEGRAM_BOT_TOKEN` (secret), `TELEGRAM_CHAT_ID` (integer or `@channelname`),
-  `TELEGRAM_API_URL` (absolute http(s) URL), `TELEGRAM_TIMEOUT` (1s–60s), `NOTIFY_POLL_INTERVAL` (100ms–1m),
-  `NOTIFY_BACKOFF_BASE` (100ms–1m), `NOTIFY_BACKOFF_MAX` (≥ base), `NOTIFY_MAX_ATTEMPTS` (1–100), `NOTIFY_MAX_AGE`
-  (1m–168h). Exactly one of token/chat set → validation error (exit 2). The bot token is flagged `secret`, so `Summary()` masks it.
+- **Requirements:** FR-20, FR-23 (AC2), FR-31 (AC3), FR-33 (shutdown step 6), NFR-5, NFR-9 (Telegram token)
+- **Depends on:** T-47, T-49, T-51
+- **Files:** `internal/config/config.go` (modify), `internal/config/validate.go` (modify: cross-key rules), `internal/config/validate_test.go` (modify), `.env.example`, `config.example.yaml`, `internal/app/app.go` (modify), `internal/app/shutdown.go` (modify), `internal/app/app_integration_test.go` (modify)
+- **Description:**
+  - Config keys `TELEGRAM_BOT_TOKEN` (secret), `TELEGRAM_CHAT_ID` (integer or `@channelname`), `TELEGRAM_API_URL`
+    (absolute http(s) URL), `TELEGRAM_TIMEOUT` (1s–60s), `NOTIFY_POLL_INTERVAL` (100ms–1m), `NOTIFY_BACKOFF_BASE`
+    (100ms–1m), `NOTIFY_BACKOFF_MAX` (≥ base), `NOTIFY_MAX_ATTEMPTS` (1–100), `NOTIFY_MAX_AGE` (1m–168h). Exactly one of
+    token/chat set → validation error (exit 2). The bot token is flagged `secret`, so `Summary()` masks it.
+  - `app` selects the notifier: Telegram when token and chat are set, otherwise `LogNotifier`. Start the dispatcher in
+    its own goroutine; during shutdown stop it after its current send (SPEC §12.2 step 6), before closing the pool.
 - **Definition of done:**
   - [ ] Validation tests for every new rule; summary test asserts the token is absent; examples test passes.
-- **Verification:** `go test -race ./internal/config/...`
-- **Commit message:** `feat(config): add Telegram and notification delivery settings`
-
-### T-69: Wire notifications into the application
-- **Phase:** P3 — Telegram notifications
-- **Requirements:** FR-20, FR-23, FR-33 (shutdown step 6), NFR-5
-- **Depends on:** T-64, T-67, T-68
-- **Files:** `internal/app/app.go` (modify), `internal/app/shutdown.go` (modify), `internal/app/app_integration_test.go` (modify)
-- **Description:** Select the notifier: Telegram when token and chat are set, otherwise `LogNotifier`. Start the
-  dispatcher in its own goroutine; during shutdown stop it after its current send (SPEC §12.2 step 6), before closing
-  the pool.
-- **Definition of done:**
   - [ ] Integration test: with Telegram unset, a pending row inserted directly is marked `sent` and the `notification` log line appears.
   - [ ] Shutdown order test updated (dispatcher stops after HTTP server shutdown).
-- **Verification:** `go test -race -tags integration ./internal/app/...`
+- **Verification:** `go test -race ./internal/config/...`; `go test -race -tags integration ./internal/app/...`
 - **Commit message:** `feat(app): run the notification dispatcher with Telegram or log notifier`
 
-### T-70: Add Stage 3 e2e scenarios
+### T-53: Add Stage 3 e2e scenarios
 - **Phase:** P3 — Telegram notifications
 - **Requirements:** FR-18, FR-19, FR-20, FR-21, NFR-18, E2E-2 (Stage 3 part), E2E-3, E2E-5
-- **Depends on:** T-69
+- **Depends on:** T-52
 - **Files:** `test/e2e/harness_test.go` (modify: fake Telegram), `test/e2e/stage3_test.go`
 - **Description:** Harness gains a fake Telegram server (records messages, switchable 200/500) and sets
   `TELEGRAM_API_URL`, token, chat. E2E-2 Stage 3: `down` message ≤ 6 s after switching the target to 500 (NFR-18), then
@@ -1226,44 +1077,36 @@ of them before the affected task starts.
 - **Verification:** `go test -race -tags e2e -count=3 -run 'E2E2|E2E3|E2E5' ./test/e2e/...`
 - **Commit message:** `test(e2e): cover notification delivery, Telegram outage and flapping`
 
-### T-71: Add the crash-durability e2e test
+### T-54: Add the crash-durability e2e test and document Telegram
 - **Phase:** P3 — Telegram notifications
-- **Requirements:** NFR-4, FR-21 (AC6), E2E-4
-- **Depends on:** T-70
-- **Files:** `test/e2e/crash_test.go`, `test/e2e/subprocess_test.go`
-- **Description:** `TestMain` builds the binary once (`go build -o $TMP/upwatch ./cmd/upwatch`). The test runs it as a
-  subprocess with env config (validated, so values are within §11 ranges), fake Telegram returning 500, causes a
-  `down` transition, sends SIGKILL, snapshots site state + open incident, makes Telegram healthy, starts a second
-  process on the same DB, and waits for delivery.
+- **Requirements:** NFR-4, NFR-5 (documented duplicates), FR-21 (AC6), E2E-4, SPEC §14.3 item 5
+- **Depends on:** T-53
+- **Files:** `test/e2e/crash_test.go`, `test/e2e/subprocess_test.go`, `README.md` (modify)
+- **Description:**
+  - `TestMain` builds the binary once (`go build -o $TMP/upwatch ./cmd/upwatch`). The test runs it as a subprocess with
+    env config (validated, so values are within §11 ranges), fake Telegram returning 500, causes a `down` transition,
+    sends SIGKILL, snapshots site state + open incident, makes Telegram healthy, starts a second process on the same
+    DB, and waits for delivery.
+  - README: "Telegram setup" (@BotFather, finding the chat ID, the two variables, log mode when unset), the
+    at-least-once guarantee and the duplicate window (NFR-5), message examples, and the Stage 3 demo.
 - **Definition of done:**
   - [ ] Pending notification delivered by the second process; site status, counters and open incident identical to the snapshot.
-- **Verification:** `go test -race -tags e2e -run E2E4 ./test/e2e/... -v`
-- **Commit message:** `test(e2e): verify pending notifications survive a crash`
-
-### T-72: Document Telegram setup and delivery guarantees
-- **Phase:** P3 — Telegram notifications
-- **Requirements:** NFR-5 (documented duplicates), SPEC §14.3 item 5
-- **Depends on:** T-71
-- **Files:** `README.md` (modify)
-- **Description:** Add "Telegram setup" (@BotFather, finding the chat ID, the two variables, log mode when unset),
-  the at-least-once guarantee and the duplicate window (NFR-5), message examples, and the Stage 3 demo.
-- **Definition of done:**
   - [ ] Demo from §15 Stage 3 performed once with a real bot or with log mode, as described.
-- **Verification:** manual, see Checkpoint P3
-- **Commit message:** `docs: document Telegram setup and delivery guarantees`
+- **Verification:** `go test -race -tags e2e -run E2E4 ./test/e2e/... -v`; README demo: manual, see Checkpoint P3
+- **Commit message:** `test(e2e): verify pending notifications survive a crash; document Telegram setup`
 
 ---
 
 ### Phase P4 — Observability and hardening (Stage 4)
 
-### T-73: Add the metrics registry and definitions
+### T-55: Add the metrics registry and definitions
 - **Phase:** P4 — Observability and hardening
 - **Requirements:** NFR-12, FR-28 (definitions), NFR-15
 - **Depends on:** T-27
 - **Files:** `internal/metrics/metrics.go`, `internal/metrics/metrics_test.go`
 - **Description:** `New(info BuildInfo) *Metrics` creates a custom `prometheus.Registry` with
   `collectors.NewGoCollector()`, `collectors.NewProcessCollector(...)` and every metric of SPEC §10 except the
-  DB-backed gauges (T-74), with exact names, types, labels and buckets; `upwatch_build_info` set to 1.
+  DB-backed gauges (T-56), with exact names, types, labels and buckets; `upwatch_build_info` set to 1.
   Pre-initialise label combinations that tests expect (e.g. `checks_total` for every `error_kind`) only where the spec
   implies them. `Handler()` returns `promhttp.HandlerFor(reg, …)`.
 - **Definition of done:**
@@ -1272,10 +1115,10 @@ of them before the affected task starts.
 - **Verification:** `go test -race ./internal/metrics/...`
 - **Commit message:** `feat(metrics): define Prometheus metrics in a custom registry`
 
-### T-74: Add DB-backed metrics collector
+### T-56: Add DB-backed metrics collector
 - **Phase:** P4 — Observability and hardening
 - **Requirements:** NFR-12 (`site_up`, `sites`, `notifications_pending`, `db_pool_conns`), FR-28
-- **Depends on:** T-73, T-67
+- **Depends on:** T-55, T-51
 - **Files:** `internal/metrics/collector.go`, `internal/metrics/collector_test.go`, `internal/storage/postgres/stats.go`, `internal/storage/postgres/stats_integration_test.go`
 - **Description:** `metrics` declares `StatsSource{SiteUp(ctx) ([]SiteUpRow, error); SiteCounts(ctx) ([]SiteCountRow,
   error); PendingNotifications(ctx) (int64, error); PoolStat() PoolStat}`. A `prometheus.Collector` queries it at
@@ -1287,38 +1130,30 @@ of them before the affected task starts.
 - **Verification:** `go test -race ./internal/metrics/...`; `go test -race -tags integration -run Stats ./internal/storage/postgres/...`
 - **Commit message:** `feat(metrics): collect site and pool gauges from the database at scrape time`
 
-### T-75: Instrument the scheduler and worker pool
+### T-57: Instrument the scheduler, worker pool, monitor and dispatcher
 - **Phase:** P4 — Observability and hardening
-- **Requirements:** NFR-12, NFR-1 (lag metric)
-- **Depends on:** T-73
-- **Files:** `internal/scheduler/scheduler.go` (modify), `internal/scheduler/pool.go` (modify), `internal/scheduler/metrics_test.go`
-- **Description:** Scheduler: `scheduler_lag_seconds` (claim time − `DueAt`) per job, `scheduler_claimed_total`,
-  `scheduler_skipped_ticks_total`. Pool: `workers_busy`, `workers_total` (= `WORKER_COUNT`), and
-  `result_store_errors_total` for recovered panics. Components take a small metrics struct; a nil-safe no-op default
-  keeps existing tests unchanged.
+- **Requirements:** NFR-12, NFR-1 (lag metric), FR-28 (AC1 counter)
+- **Depends on:** T-55, T-50
+- **Files:** `internal/scheduler/scheduler.go` (modify), `internal/scheduler/pool.go` (modify), `internal/scheduler/metrics_test.go`, `internal/monitor/processor.go` (modify), `internal/monitor/processor_test.go` (modify), `internal/notify/dispatcher.go` (modify), `internal/notify/dispatcher_test.go` (modify)
+- **Description:**
+  - Scheduler: `scheduler_lag_seconds` (claim time − `DueAt`) per job, `scheduler_claimed_total`,
+    `scheduler_skipped_ticks_total`. Pool: `workers_busy`, `workers_total` (= `WORKER_COUNT`), and
+    `result_store_errors_total` for recovered panics.
+  - After a successful commit the processor increments `checks_total{result, error_kind}` (`none` for success),
+    observes `check_duration_seconds{result}` (`now − CheckedAt`, i.e. incl. retries), adds `Attempts` to
+    `check_attempts_total`, increments `state_transitions_total{to}` and `notifications_created_total{kind}`. Store
+    errors increment `result_store_errors_total`. The dispatcher increments `notifications_send_total{kind, outcome}`.
+  - Components take a small metrics struct; a nil-safe no-op default keeps existing tests unchanged.
 - **Definition of done:**
-  - [ ] `testutil.ToFloat64` assertions for each metric in synctest scenarios.
-- **Verification:** `go test -race ./internal/scheduler/...`
-- **Commit message:** `feat(scheduler): export scheduler and worker pool metrics`
+  - [ ] `testutil.ToFloat64` assertions for each scheduler and pool metric in synctest scenarios.
+  - [ ] Unit tests assert each monitor and dispatcher counter; nothing is counted for discarded or failed transactions (except the error counter).
+- **Verification:** `go test -race -cover ./internal/scheduler/... ./internal/monitor/... ./internal/notify/...`
+- **Commit message:** `feat(metrics): instrument scheduler, worker pool, monitor and dispatcher`
 
-### T-76: Instrument the monitor and the dispatcher
-- **Phase:** P4 — Observability and hardening
-- **Requirements:** NFR-12, FR-28 (AC1 counter)
-- **Depends on:** T-73, T-66
-- **Files:** `internal/monitor/processor.go` (modify), `internal/monitor/processor_test.go` (modify), `internal/notify/dispatcher.go` (modify), `internal/notify/dispatcher_test.go` (modify)
-- **Description:** After a successful commit the processor increments `checks_total{result, error_kind}` (`none` for
-  success), observes `check_duration_seconds{result}` (`now − CheckedAt`, i.e. incl. retries), adds `Attempts` to
-  `check_attempts_total`, increments `state_transitions_total{to}` and `notifications_created_total{kind}`. Store errors
-  increment `result_store_errors_total`. The dispatcher increments `notifications_send_total{kind, outcome}`.
-- **Definition of done:**
-  - [ ] Unit tests assert each counter; nothing is counted for discarded or failed transactions (except the error counter).
-- **Verification:** `go test -race -cover ./internal/monitor/... ./internal/notify/...`
-- **Commit message:** `feat(monitor): export check, transition and notification metrics`
-
-### T-77: Add HTTP metrics middleware and the /metrics endpoint
+### T-58: Add HTTP metrics middleware and the /metrics endpoint
 - **Phase:** P4 — Observability and hardening
 - **Requirements:** FR-28 (AC1), FR-27 (AC3 for `/metrics`), NFR-12
-- **Depends on:** T-74, T-75, T-76, T-54
+- **Depends on:** T-56, T-57, T-43
 - **Files:** `internal/httpapi/middleware.go` (modify), `internal/httpapi/metrics_test.go`, `internal/app/app.go` (modify), `internal/app/app_integration_test.go` (modify)
 - **Description:** Middleware records `http_requests_total{method, route, code}` and
   `http_request_duration_seconds{method, route}` with `route = r.Pattern` or `unmatched`. `GET /metrics` serves the
@@ -1329,75 +1164,49 @@ of them before the affected task starts.
 - **Verification:** `go test -race ./internal/httpapi/...`; `go test -race -tags integration ./internal/app/...`; `curl -s localhost:8080/metrics | grep ^upwatch_`
 - **Commit message:** `feat(httpapi): serve Prometheus metrics and instrument HTTP requests`
 
-### T-78: Add the bearer-token authentication middleware
+### T-59: Add bearer-token authentication with the API_TOKEN setting
 - **Phase:** P4 — Observability and hardening
-- **Requirements:** FR-29 (AC1), FR-27 (AC3), NFR-9 (API token)
-- **Depends on:** T-77
-- **Files:** `internal/httpapi/auth.go`, `internal/httpapi/auth_test.go`, `internal/httpapi/router.go` (modify)
-- **Description:** Middleware on `/api/v1/*` only, token from `Deps.APIToken` (empty = no auth): compares
-  `Authorization: Bearer <token>` with `subtle.ConstantTimeCompare`; mismatch → `401 unauthorized` with
-  `WWW-Authenticate: Bearer`. `/healthz`, `/readyz`, `/metrics` stay open.
+- **Requirements:** FR-29 (AC1–AC3), FR-27 (AC3), NFR-9 (API token), FR-31
+- **Depends on:** T-58, T-31
+- **Files:** `internal/httpapi/auth.go`, `internal/httpapi/auth_test.go`, `internal/httpapi/router.go` (modify), `internal/config/config.go` (modify), `internal/config/validate_test.go` (modify), `.env.example`, `config.example.yaml`, `internal/app/app.go` (modify)
+- **Description:**
+  - Middleware on `/api/v1/*` only, token from `Deps.APIToken` (empty = no auth): compares
+    `Authorization: Bearer <token>` with `subtle.ConstantTimeCompare`; mismatch → `401 unauthorized` with
+    `WWW-Authenticate: Bearer`. `/healthz`, `/readyz`, `/metrics` stay open.
+  - Config key `API_TOKEN` (empty or ≥ 32 chars, flagged `secret` so `Summary()` masks it). `app` passes it to
+    `httpapi.Deps` and logs WARN `API authentication disabled` at startup when empty.
 - **Definition of done:**
   - [ ] Tests: missing/wrong/right token; health and metrics open; token never appears in problem bodies or logs.
-- **Verification:** `go test -race -cover ./internal/httpapi/...`
-- **Commit message:** `feat(httpapi): add bearer token authentication middleware`
-
-### T-79: Add the API_TOKEN setting
-- **Phase:** P4 — Observability and hardening
-- **Requirements:** FR-29 (AC2, AC3), NFR-9 (API token), FR-31
-- **Depends on:** T-78, T-31
-- **Files:** `internal/config/config.go` (modify), `internal/config/validate_test.go` (modify), `.env.example`, `config.example.yaml`, `internal/app/app.go` (modify)
-- **Description:** Add `API_TOKEN` (empty or ≥ 32 chars, flagged `secret` so `Summary()` masks it). `app` passes it to
-  `httpapi.Deps` and logs WARN `API authentication disabled` at startup when empty.
-- **Definition of done:**
   - [ ] 31-char token → config error (exit 2); WARN logged when empty; token absent from the startup summary; examples test passes.
-- **Verification:** `go test -race ./internal/config/... ./internal/app/...`
-- **Commit message:** `feat(config): add API_TOKEN setting`
+- **Verification:** `go test -race -cover ./internal/httpapi/... ./internal/config/... ./internal/app/...`
+- **Commit message:** `feat(httpapi): add bearer token authentication with API_TOKEN`
 
-### T-80: Implement the retention job loop
+### T-60: Add the retention job
 - **Phase:** P4 — Observability and hardening
-- **Requirements:** FR-30 (AC2, loop), NFR-12 (`retention_deleted_total`)
-- **Depends on:** T-73
-- **Files:** `internal/retention/retention.go`, `internal/retention/retention_test.go`
-- **Description:** Declare `retention.Store` (SPEC §5.2). `Job.Run(ctx)` every interval deletes checks and then
-  non-pending notifications older than `now − retention`, calling the store repeatedly until a batch returns fewer than
-  `batch` rows; checks `ctx` between batches; errors are logged and retried next interval; increments
-  `retention_deleted_total{table}`. Retention 0 → `Run` returns immediately. Settings come in as a plain struct (keys
-  in T-81).
+- **Requirements:** FR-30 (AC1, AC2), FR-31, FR-33 (shutdown step 5), NFR-12 (`retention_deleted_total`)
+- **Depends on:** T-55, T-31, T-51
+- **Files:** `internal/retention/retention.go`, `internal/retention/retention_test.go`, `internal/config/config.go` (modify), `internal/config/validate_test.go` (modify), `.env.example`, `config.example.yaml`, `internal/storage/postgres/retention.go`, `internal/storage/postgres/retention_integration_test.go`, `internal/app/app.go` (modify), `internal/app/shutdown.go` (modify)
+- **Description:**
+  - Declare `retention.Store` (SPEC §5.2). `Job.Run(ctx)` every interval deletes checks and then non-pending
+    notifications older than `now − retention`, calling the store repeatedly until a batch returns fewer than `batch`
+    rows; checks `ctx` between batches; errors are logged and retried next interval; increments
+    `retention_deleted_total{table}`. Retention 0 → `Run` returns immediately.
+  - Config keys `RETENTION` (0 or ≥ 1h, default 720h), `RETENTION_INTERVAL` (1m–24h, default 1h), `RETENTION_BATCH`
+    (100–100000, default 10000).
+  - `DeleteChecksBefore` / `DeleteNotificationsBefore` delete with `WHERE id IN (SELECT id … LIMIT $batch)` in one
+    transaction per call; notifications only in state `sent`/`failed`. `app` starts the job and stops it in shutdown
+    step 5.
 - **Definition of done:**
   - [ ] `synctest` + fake store: batching loop, stop between batches, error path, disabled mode.
-- **Verification:** `go test -race -cover ./internal/retention/...`
-- **Commit message:** `feat(retention): add periodic batched retention job`
-
-### T-81: Add retention settings
-- **Phase:** P4 — Observability and hardening
-- **Requirements:** FR-30, FR-31
-- **Depends on:** T-31
-- **Files:** `internal/config/config.go` (modify), `internal/config/validate_test.go` (modify), `.env.example`, `config.example.yaml`
-- **Description:** Add `RETENTION` (0 or ≥ 1h, default 720h), `RETENTION_INTERVAL` (1m–24h, default 1h),
-  `RETENTION_BATCH` (100–100000, default 10000).
-- **Definition of done:**
   - [ ] Validation tests for the three keys including `RETENTION=0` and `RETENTION=30m` (invalid); examples test passes.
-- **Verification:** `go test -race ./internal/config/...`
-- **Commit message:** `feat(config): add retention settings`
-
-### T-82: Implement retention deletes in Postgres and wire the job
-- **Phase:** P4 — Observability and hardening
-- **Requirements:** FR-30 (AC1), FR-33 (shutdown step 5)
-- **Depends on:** T-80, T-81, T-67
-- **Files:** `internal/storage/postgres/retention.go`, `internal/storage/postgres/retention_integration_test.go`, `internal/app/app.go` (modify), `internal/app/shutdown.go` (modify)
-- **Description:** `DeleteChecksBefore` / `DeleteNotificationsBefore` delete with `WHERE id IN (SELECT id … LIMIT
-  $batch)` in one transaction per call; notifications only in state `sent`/`failed`. `app` starts the job and stops it
-  in shutdown step 5.
-- **Definition of done:**
   - [ ] FR-30 AC1 with `RETENTION=1h`: older rows deleted, newer kept, pending notifications kept, incidents untouched.
-- **Verification:** `go test -race -tags integration -run Retention ./internal/storage/postgres/...`; `go test -race -tags integration ./internal/app/...`
-- **Commit message:** `feat(storage): delete expired checks and notifications in batches`
+- **Verification:** `go test -race -cover ./internal/retention/... ./internal/config/...`; `go test -race -tags integration -run Retention ./internal/storage/postgres/...`; `go test -race -tags integration ./internal/app/...`
+- **Commit message:** `feat(retention): delete expired checks and notifications in batches`
 
-### T-83: Harden the runtime against database outages
+### T-61: Harden the runtime against database outages
 - **Phase:** P4 — Observability and hardening
 - **Requirements:** NFR-6
-- **Depends on:** T-82, T-69
+- **Depends on:** T-60, T-52
 - **Files:** `internal/app/outage_integration_test.go`, `internal/app/tcpproxy_test.go`, plus at most 2 files of fixes in loops if the test exposes them
 - **Description:** Integration test (S-5): the app connects through an in-test TCP proxy to the testcontainers Postgres;
   the container is stopped, then started again; the proxy dials the container's current mapped port for each new
@@ -1409,35 +1218,27 @@ of them before the affected task starts.
 - **Verification:** `go test -race -tags integration -count=3 -run Outage ./internal/app/... -v`
 - **Commit message:** `test(app): verify recovery from a database outage`
 
-### T-84: Add Prometheus to the compose stack
+### T-62: Add Prometheus to compose and CI vulnerability and image jobs
 - **Phase:** P4 — Observability and hardening
-- **Requirements:** NFR-16
-- **Depends on:** T-77
-- **Files:** `docker-compose.yml` (modify), `deploy/prometheus/prometheus.yml`
-- **Description:** Add service `prometheus` with an exact version tag, config mounted from
-  `deploy/prometheus/prometheus.yml` (job `upwatch`, target `upwatch:8080`, `scrape_interval: 15s`), port `9090:9090`.
+- **Requirements:** NFR-16, NFR-10
+- **Depends on:** T-58, T-30
+- **Files:** `docker-compose.yml` (modify), `deploy/prometheus/prometheus.yml`, `.github/workflows/ci.yml` (modify), `Makefile` (modify: `vuln`)
+- **Description:**
+  - Add service `prometheus` with an exact version tag, config mounted from `deploy/prometheus/prometheus.yml` (job
+    `upwatch`, target `upwatch:8080`, `scrape_interval: 15s`), port `9090:9090`.
+  - Job `vuln`: `go run golang.org/x/vuln/cmd/govulncheck@<pinned> ./...` (S-7). Job `docker`: build the image, assert
+    uncompressed size ≤ 40 MB (`docker image inspect --format '{{.Size}}'`), assert `.Config.User` is `65532:65532`,
+    run `version`. `make vuln` mirrors the CI command.
 - **Definition of done:**
   - [ ] After `docker compose up -d`, `curl -s localhost:9090/api/v1/targets` shows job `upwatch` with `"health":"up"` within 60 s.
-- **Verification:** `make up && sleep 30 && curl -s localhost:9090/api/v1/targets | grep -o '"health":"up"'`
-- **Commit message:** `build: add Prometheus to docker compose`
+  - [ ] Both CI jobs green; total CI wall time ≤ 10 min (note it in the PR).
+- **Verification:** `make up && sleep 30 && curl -s localhost:9090/api/v1/targets | grep -o '"health":"up"'`; `make vuln`; `make docker-build && docker image inspect upwatch:dev --format '{{.Size}} {{.Config.User}}'`
+- **Commit message:** `build: add Prometheus to compose and govulncheck and image jobs to CI`
 
-### T-85: Add CI vulnerability and Docker image jobs
-- **Phase:** P4 — Observability and hardening
-- **Requirements:** NFR-10
-- **Depends on:** T-30
-- **Files:** `.github/workflows/ci.yml` (modify), `Makefile` (modify: `vuln`)
-- **Description:** Job `vuln`: `go run golang.org/x/vuln/cmd/govulncheck@<pinned> ./...` (S-7). Job `docker`: build the
-  image, assert uncompressed size ≤ 40 MB (`docker image inspect --format '{{.Size}}'`), assert `.Config.User` is
-  `65532:65532`, run `version`. `make vuln` mirrors the CI command.
-- **Definition of done:**
-  - [ ] Both jobs green; total CI wall time ≤ 10 min (note it in the PR).
-- **Verification:** `make vuln`; `make docker-build && docker image inspect upwatch:dev --format '{{.Size}} {{.Config.User}}'`
-- **Commit message:** `ci: add govulncheck and Docker image size jobs`
-
-### T-86: Add Stage 4 e2e checks and update the README
+### T-63: Add Stage 4 e2e checks and update the README
 - **Phase:** P4 — Observability and hardening
 - **Requirements:** E2E-2 (Stage 4 part), FR-28, FR-29, NFR-16
-- **Depends on:** T-79, T-83, T-84, T-85
+- **Depends on:** T-59, T-61, T-62
 - **Files:** `test/e2e/stage4_test.go`, `README.md` (modify)
 - **Description:** E2E-2 Stage 4 part: after the outage scenario `/metrics` contains
   `upwatch_state_transitions_total{to="down"} 1`. Add an auth e2e check (token set → 401 without header, 200 with).
@@ -1451,41 +1252,33 @@ of them before the affected task starts.
 
 ### Phase P5 — Performance proof and portfolio polish (Stage 5)
 
-### T-87: Build the load-test harness for check throughput
-- **Phase:** P5 — Performance proof and polish
-- **Requirements:** NFR-1, NFR-2
-- **Depends on:** T-86
-- **Files:** `test/load/load_test.go`, `test/load/report_test.go`, `Makefile` (modify: `loadtest`), `.github/workflows/ci.yml` (modify: `loadtest` job on `workflow_dispatch` only)
-- **Description:** Build tag `load`. Starts Postgres (testcontainers) and a stub target (200 after 200 ms); builds and
-  runs the app as a **subprocess** (so its RSS/CPU are measured alone) with `WORKER_COUNT=50`,
-  `SSRF_ALLOW_PRIVATE=true`; creates 1000 sites at interval 60 s via the API; runs for `LOAD_DURATION` (default 10m,
-  shorter values allowed for dry runs). Report: scheduler lag p99 from `upwatch_scheduler_lag_seconds` buckets, checks
-  per site (min/max), non-success check count, peak RSS (`/proc/<pid>/status` VmHWM; skipped with a warning on
-  non-Linux), average CPU (`process_cpu_seconds_total` delta), max `upwatch_db_pool_conns{state="total"}`. The test fails
-  when any NFR-1/NFR-2 threshold is violated.
-- **Definition of done:**
-  - [ ] `LOAD_DURATION=2m make loadtest` runs end to end and prints the report (thresholds scaled: checks per site 1–3).
-  - [ ] Report helpers (percentile from buckets, parsing `/proc` status) are unit-tested in `report_test.go`.
-- **Verification:** `LOAD_DURATION=2m make loadtest`
-- **Commit message:** `test(load): add load test for 1000 sites at 60 s interval`
-
-### T-88: Add the API latency load test
-- **Phase:** P5 — Performance proof and polish
-- **Requirements:** NFR-3
-- **Depends on:** T-87
-- **Files:** `test/load/api_latency_test.go`
-- **Description:** Seeds 1000 sites and 43 200 checks for one site (30 days at 60 s) with `pgx.CopyFrom`, then runs 10
-  concurrent clients for 60 s alternating `GET /api/v1/sites?limit=50` and `GET /api/v1/sites/{id}/uptime?period=30d`,
-  recording per-endpoint latencies; asserts p95 ≤ 50 ms and ≤ 150 ms respectively and prints them in the report.
-- **Definition of done:**
-  - [ ] Test runs under `make loadtest`; latency percentiles appear in the report.
-- **Verification:** `go test -tags load -run APILatency -v ./test/load/...`
-- **Commit message:** `test(load): measure API latency with 30 days of check history`
-
-### T-89: Run the load test, tune, and commit the report
+### T-64: Build the load-test harness for throughput and API latency
 - **Phase:** P5 — Performance proof and polish
 - **Requirements:** NFR-1, NFR-2, NFR-3
-- **Depends on:** T-88
+- **Depends on:** T-63
+- **Files:** `test/load/load_test.go`, `test/load/report_test.go`, `test/load/api_latency_test.go`, `Makefile` (modify: `loadtest`), `.github/workflows/ci.yml` (modify: `loadtest` job on `workflow_dispatch` only)
+- **Description:**
+  - Build tag `load`. Starts Postgres (testcontainers) and a stub target (200 after 200 ms); builds and runs the app as
+    a **subprocess** (so its RSS/CPU are measured alone) with `WORKER_COUNT=50`, `SSRF_ALLOW_PRIVATE=true`; creates
+    1000 sites at interval 60 s via the API; runs for `LOAD_DURATION` (default 10m, shorter values allowed for dry
+    runs). Report: scheduler lag p99 from `upwatch_scheduler_lag_seconds` buckets, checks per site (min/max),
+    non-success check count, peak RSS (`/proc/<pid>/status` VmHWM; skipped with a warning on non-Linux), average CPU
+    (`process_cpu_seconds_total` delta), max `upwatch_db_pool_conns{state="total"}`. The test fails when any
+    NFR-1/NFR-2 threshold is violated.
+  - API latency test: seeds 1000 sites and 43 200 checks for one site (30 days at 60 s) with `pgx.CopyFrom`, then runs
+    10 concurrent clients for 60 s alternating `GET /api/v1/sites?limit=50` and
+    `GET /api/v1/sites/{id}/uptime?period=30d`, recording per-endpoint latencies; asserts p95 ≤ 50 ms and ≤ 150 ms
+    respectively and prints them in the report.
+- **Definition of done:**
+  - [ ] `LOAD_DURATION=2m make loadtest` runs end to end and prints the report (thresholds scaled: checks per site 1–3), including the API latency percentiles.
+  - [ ] Report helpers (percentile from buckets, parsing `/proc` status) are unit-tested in `report_test.go`.
+- **Verification:** `LOAD_DURATION=2m make loadtest`; `go test -tags load -run APILatency -v ./test/load/...`
+- **Commit message:** `test(load): add load tests for 1000 sites and API latency`
+
+### T-65: Run the load test, tune, and commit the report
+- **Phase:** P5 — Performance proof and polish
+- **Requirements:** NFR-1, NFR-2, NFR-3
+- **Depends on:** T-64
 - **Files:** `docs/loadtest.md`, plus at most 2 files of targeted fixes if a threshold fails (e.g. a query or an index hint — schema changes need a new migration and human approval)
 - **Description:** Run the full 10-minute `make loadtest` on a 2-vCPU / 4 GiB Linux machine (or CI runner via
   `workflow_dispatch`). Commit the report: environment, configuration, every NFR-1–NFR-3 measurement against its
@@ -1496,35 +1289,26 @@ of them before the affected task starts.
 - **Verification:** `make loadtest`
 - **Commit message:** `docs: add load test report`
 
-### T-90: Write OpenAPI for site endpoints and lint it in CI
+### T-66: Write the OpenAPI description and lint it in CI
 - **Phase:** P5 — Performance proof and polish
-- **Requirements:** SPEC §15 Stage 5 deliverable (OpenAPI), §7
-- **Depends on:** T-86
+- **Requirements:** SPEC §15 Stage 5 deliverable (OpenAPI), §7, §7.4.1–7.4.9
+- **Depends on:** T-63
 - **Files:** `api/openapi.yaml`, `.github/workflows/ci.yml` (modify: `openapi` job)
-- **Description:** OpenAPI 3.1 document with shared components (Site, Check, Problem, FieldError, page envelope,
-  `limit`/`cursor` parameters, bearer security scheme) and the five `/api/v1/sites[/{id}]` operations with every
-  response code of §7.2 that applies. CI job runs `npx @redocly/cli@<pinned> lint api/openapi.yaml`.
+- **Description:** OpenAPI 3.1 document with shared components (Site, Check, Problem, FieldError, UptimeStats,
+  Incident, page envelope, `limit`/`cursor` parameters, bearer security scheme), the five `/api/v1/sites[/{id}]`
+  operations with every response code of §7.2 that applies, plus `/checks`, `/uptime`, `/incidents`, `/healthz`,
+  `/readyz`, `/metrics` (the last three without security), with examples from the spec. CI job runs
+  `npx @redocly/cli@<pinned> lint api/openapi.yaml`.
 - **Definition of done:**
-  - [ ] Lint passes with 0 errors; examples match §7.4.1–7.4.5.
+  - [ ] All 11 endpoints of §7.4 documented; examples match §7.4.1–7.4.9.
+  - [ ] Lint passes with 0 errors.
 - **Verification:** `npx @redocly/cli@<pinned> lint api/openapi.yaml`
-- **Commit message:** `docs(api): add OpenAPI description of site endpoints`
+- **Commit message:** `docs(api): add OpenAPI description of the HTTP API`
 
-### T-91: Complete OpenAPI with history, uptime and operational endpoints
-- **Phase:** P5 — Performance proof and polish
-- **Requirements:** SPEC §15 Stage 5 deliverable, §7.4.6–7.4.9
-- **Depends on:** T-90
-- **Files:** `api/openapi.yaml` (modify)
-- **Description:** Add `/checks`, `/uptime`, `/incidents`, `/healthz`, `/readyz`, `/metrics` (the last three without
-  security), with schemas `UptimeStats`, `Incident`, and examples from the spec.
-- **Definition of done:**
-  - [ ] All 11 endpoints of §7.4 documented; lint passes.
-- **Verification:** `npx @redocly/cli@<pinned> lint api/openapi.yaml`
-- **Commit message:** `docs(api): document history, uptime and operational endpoints`
-
-### T-92: Write the architecture decision records
+### T-67: Write the architecture decision records
 - **Phase:** P5 — Performance proof and polish
 - **Requirements:** SPEC §14.3 item 9, §15 Stage 5 (≥ 5 ADRs)
-- **Depends on:** T-89
+- **Depends on:** T-65
 - **Files:** `docs/adr/0001-db-driven-scheduler.md`, `docs/adr/0002-transactional-outbox.md`, `docs/adr/0003-hysteresis-and-flap-detection.md`, `docs/adr/0004-ssrf-guard-at-dial-time.md`, `docs/adr/0005-minimal-dependencies.md`
 - **Description:** MADR format (context, decision drivers, options considered, decision, consequences). Each ADR links
   the relevant SPEC sections and, where available, the load-test numbers.
@@ -1533,31 +1317,23 @@ of them before the affected task starts.
 - **Verification:** `ls docs/adr/*.md | wc -l` → `5`
 - **Commit message:** `docs(adr): record key architecture decisions`
 
-### T-93: Add the release workflow
+### T-68: Add the release workflow and finalize the README
 - **Phase:** P5 — Performance proof and polish
-- **Requirements:** SPEC §14.1 `release.yml`, §15 Stage 5
-- **Depends on:** T-85
-- **Files:** `.github/workflows/release.yml`
-- **Description:** On tag `v*`: build the Docker image with version/commit/date build args and push
-  `ghcr.io/sergeosn/upwatch:<tag>` using `GITHUB_TOKEN` with `packages: write`. All actions pinned to exact versions.
+- **Requirements:** SPEC §14.1 `release.yml`, §14.3 (all 11 items), §15 Stage 5
+- **Depends on:** T-62, T-66, T-67
+- **Files:** `.github/workflows/release.yml`, `README.md` (modify)
+- **Description:**
+  - On tag `v*`: build the Docker image with version/commit/date build args and push
+    `ghcr.io/sergeosn/upwatch:<tag>` using `GITHUB_TOKEN` with `packages: write`. All actions pinned to exact versions.
+  - Rewrite the README to the exact section order of §14.3: badges (CI, Go version, license, Go Report Card),
+    ≤ 10 features, component diagram + 5-line flow explanation, verified quick start, Telegram setup, API table with
+    links to `api/openapi.yaml` and SPEC §7, top-10 configuration table, development, design decisions linking ADRs,
+    known limitations and roadmap, license.
 - **Definition of done:**
   - [ ] Workflow validates (`actionlint` locally if available, or a dry run on a test tag in a fork); the human approves before the first real tag push.
-- **Verification:** push tag `v0.0.0-rc1` on a branch after human approval; image appears in GHCR and `docker run ghcr.io/sergeosn/upwatch:v0.0.0-rc1 version` prints that version
-- **Commit message:** `ci: publish container image to GHCR on version tags`
-
-### T-94: Finalize the README
-- **Phase:** P5 — Performance proof and polish
-- **Requirements:** SPEC §14.3 (all 11 items)
-- **Depends on:** T-91, T-92, T-93
-- **Files:** `README.md` (modify)
-- **Description:** Rewrite to the exact section order of §14.3: badges (CI, Go version, license, Go Report Card),
-  ≤ 10 features, component diagram + 5-line flow explanation, verified quick start, Telegram setup, API table with
-  links to `api/openapi.yaml` and SPEC §7, top-10 configuration table, development, design decisions linking ADRs,
-  known limitations and roadmap, license.
-- **Definition of done:**
-  - [ ] Section order matches §14.3; every command re-run on a clean clone.
-- **Verification:** follow the README on a fresh clone; `grep -n '^## ' README.md` shows the required order
-- **Commit message:** `docs: finalize README`
+  - [ ] README section order matches §14.3; every command re-run on a clean clone.
+- **Verification:** push tag `v0.0.0-rc1` on a branch after human approval; image appears in GHCR and `docker run ghcr.io/sergeosn/upwatch:v0.0.0-rc1 version` prints that version; follow the README on a fresh clone; `grep -n '^## ' README.md` shows the required order
+- **Commit message:** `ci: publish container image on version tags and finalize README`
 
 ---
 
@@ -1570,76 +1346,76 @@ definition of done (§1.2) in every task.
 
 | Req | Title | Tasks |
 |-----|-------|-------|
-| FR-1 | Create a site | T-07, T-13, T-22, T-23, T-28, T-41 |
+| FR-1 | Create a site | T-07, T-13, T-22, T-23, T-28, T-36 |
 | FR-2 | URL validation and normalization | T-07, T-22 |
-| FR-3 | SSRF check at registration | T-34, T-38 |
+| FR-3 | SSRF check at registration | T-33, T-35 |
 | FR-4 | List sites | T-13, T-21, T-23 |
 | FR-5 | Get a site | T-13, T-19, T-23, T-28 |
-| FR-6 | Update a site | T-41, T-45, T-47 |
-| FR-7 | Pause and resume | T-16, T-19, T-45, T-47, T-56 |
-| FR-8 | Delete a site | T-46, T-48, T-67 |
-| FR-9 | Site limit | T-13, T-46, T-48, T-49 |
+| FR-6 | Update a site | T-36, T-38, T-39 |
+| FR-7 | Pause and resume | T-16, T-19, T-38, T-39, T-44 |
+| FR-8 | Delete a site | T-40, T-51 |
+| FR-9 | Site limit | T-13, T-40 |
 | FR-10 | Scheduling | T-14, T-15, T-16, T-28, T-29 |
 | FR-11 | HTTP check execution | T-09, T-28 |
-| FR-12 | Retries inside a check | T-39, T-40, T-41 |
-| FR-13 | Error classification | T-08, T-09, T-35 |
-| FR-14 | Dial-time SSRF guard | T-35, T-37 |
-| FR-15 | Check result persistence | T-02, T-18, T-19, T-44, T-61 |
+| FR-12 | Retries inside a check | T-36 |
+| FR-13 | Error classification | T-08, T-09, T-34 |
+| FR-14 | Dial-time SSRF guard | T-34 |
+| FR-15 | Check result persistence | T-02, T-18, T-19, T-37, T-47 |
 | FR-16 | Status state machine | T-02, T-17, T-18, T-28 |
-| FR-17 | Incidents | T-42, T-43, T-44, T-56 |
-| FR-18 | Flapping detection | T-60, T-61, T-62, T-70 |
-| FR-19 | Outbox enqueue | T-57, T-58, T-60, T-61, T-70 |
-| FR-20 | Telegram delivery | T-64, T-66, T-69, T-70 |
-| FR-21 | Delivery retries and failure | T-63, T-64, T-66, T-67, T-70, T-71 |
-| FR-22 | Message format | T-58, T-59 |
-| FR-23 | Notifier disabled mode | T-65, T-68, T-69 |
-| FR-24 | Check history | T-50, T-52 |
-| FR-25 | Uptime report | T-51, T-53, T-56 |
-| FR-26 | Incident history | T-50, T-52 |
-| FR-27 | Health and readiness | T-11, T-24, T-26, T-77, T-78 |
-| FR-28 | Metrics endpoint | T-73, T-74, T-76, T-77, T-86 |
-| FR-29 | API authentication | T-78, T-79, T-86 |
-| FR-30 | Data retention | T-80, T-81, T-82 |
-| FR-31 | Configuration loading | T-04, T-05, T-27, T-31, T-36, T-40, T-49, T-62, T-68, T-79, T-81 (+ every task adding a key) |
-| FR-32 | Database migrations | T-10, T-11, T-12, T-25, T-27, T-42, T-57 |
-| FR-33 | Graceful shutdown | T-09, T-14, T-15, T-26, T-27, T-29, T-69, T-82 |
-| FR-34 | Request logging and request IDs | T-54 |
+| FR-17 | Incidents | T-37, T-44 |
+| FR-18 | Flapping detection | T-45, T-47, T-53 |
+| FR-19 | Outbox enqueue | T-45, T-46, T-47, T-53 |
+| FR-20 | Telegram delivery | T-49, T-50, T-52, T-53 |
+| FR-21 | Delivery retries and failure | T-48, T-49, T-50, T-51, T-53, T-54 |
+| FR-22 | Message format | T-46 |
+| FR-23 | Notifier disabled mode | T-48, T-52 |
+| FR-24 | Check history | T-41 |
+| FR-25 | Uptime report | T-42, T-44 |
+| FR-26 | Incident history | T-41 |
+| FR-27 | Health and readiness | T-11, T-24, T-26, T-58, T-59 |
+| FR-28 | Metrics endpoint | T-55, T-56, T-57, T-58, T-63 |
+| FR-29 | API authentication | T-59, T-63 |
+| FR-30 | Data retention | T-60 |
+| FR-31 | Configuration loading | T-04, T-05, T-27, T-31, T-34, T-36, T-40, T-47, T-52, T-59, T-60 (+ every task adding a key) |
+| FR-32 | Database migrations | T-10, T-11, T-12, T-25, T-27, T-37, T-45 |
+| FR-33 | Graceful shutdown | T-09, T-14, T-15, T-26, T-27, T-29, T-52, T-60 |
+| FR-34 | Request logging and request IDs | T-43 |
 | FR-35 | CLI | T-27, T-30 |
 
 ### 4.2 Non-functional requirements
 
 | Req | Title | Tasks |
 |-----|-------|-------|
-| NFR-1 | Capacity | T-75, T-87, T-89 |
-| NFR-2 | Resource usage | T-87, T-89 |
-| NFR-3 | API latency | T-88, T-89 |
-| NFR-4 | Durability across restarts | T-67, T-71 |
-| NFR-5 | Notification delivery guarantee | T-63, T-66, T-69, T-72 |
-| NFR-6 | DB outage tolerance | T-15, T-83 |
-| NFR-7 | SSRF protection | T-33, T-34, T-35, T-36, T-37, T-38 |
-| NFR-8 | Input hardening | T-20, T-25, T-55 |
-| NFR-9 | Secret handling | T-05, T-25, T-64, T-68, T-78, T-79 (+ all) |
-| NFR-10 | Supply chain and container | T-30, T-85 |
-| NFR-11 | Logging | T-06, T-14, T-18, T-25, T-54, T-66 |
-| NFR-12 | Metrics | T-73, T-74, T-75, T-76, T-77, T-80 |
+| NFR-1 | Capacity | T-57, T-64, T-65 |
+| NFR-2 | Resource usage | T-64, T-65 |
+| NFR-3 | API latency | T-64, T-65 |
+| NFR-4 | Durability across restarts | T-51, T-54 |
+| NFR-5 | Notification delivery guarantee | T-48, T-50, T-52, T-54 |
+| NFR-6 | DB outage tolerance | T-15, T-61 |
+| NFR-7 | SSRF protection | T-33, T-34, T-35 |
+| NFR-8 | Input hardening | T-20, T-25, T-43 |
+| NFR-9 | Secret handling | T-05, T-25, T-49, T-52, T-59 (+ all) |
+| NFR-10 | Supply chain and container | T-30, T-62 |
+| NFR-11 | Logging | T-06, T-14, T-18, T-25, T-43, T-50 |
+| NFR-12 | Metrics | T-55, T-56, T-57, T-58, T-60 |
 | NFR-13 | Static analysis | T-01, T-02, T-12 (+ all) |
 | NFR-14 | Test coverage | T-03, T-12, T-26 (+ all) |
-| NFR-15 | Dependencies | T-01, T-04, T-11, T-12, T-73 (+ all) |
-| NFR-16 | Reproducible local run | T-31, T-84, T-86 |
+| NFR-15 | Dependencies | T-01, T-04, T-11, T-12, T-55 (+ all) |
+| NFR-16 | Reproducible local run | T-31, T-62, T-63 |
 | NFR-17 | Bounded shutdown | T-26, T-29 |
-| NFR-18 | Detection latency | T-70 |
+| NFR-18 | Detection latency | T-53 |
 
 ### 4.3 e2e scenarios
 
 | Scenario | Tasks |
 |----------|-------|
 | E2E-1 | T-28 |
-| E2E-2 | T-28 (Stage 1), T-56 (Stage 2), T-70 (Stage 3), T-86 (Stage 4) |
-| E2E-3 | T-70 |
-| E2E-4 | T-71 |
-| E2E-5 | T-70 |
+| E2E-2 | T-28 (Stage 1), T-44 (Stage 2), T-53 (Stage 3), T-63 (Stage 4) |
+| E2E-3 | T-53 |
+| E2E-4 | T-54 |
+| E2E-5 | T-53 |
 | E2E-6 | T-29 |
-| E2E-7 | T-38 |
+| E2E-7 | T-35 |
 
 ---
 
@@ -1757,21 +1533,21 @@ grep -n '^## ' README.md          # sections in §14.3 order
 |---|------|------|-----------|
 | R-1 | Graceful shutdown | Deriving the checks' context from the signal context would cancel in-flight checks instantly and violate FR-33 AC3 / §12.2 step 3. Overrunning the single deadline breaks NFR-17. | Pool owns a separate `checkCtx`, cancelled only by `CancelInFlight()` at deadline − 1 s (T-14, T-26). One `deadline` value is computed once and every step uses the remaining time. E2E-6 and the shutdown-order unit test guard it. |
 | R-2 | Cancellation vs timeout | Confusing "attempt deadline exceeded" (a failed check, `timeout`) with "parent cancelled" (discard) stores shutdown artifacts as failures. | Checker inspects `parentCtx.Err()` first; only attempt-ctx deadlines map to `timeout` (T-08, T-09); explicit tests for both. |
-| R-3 | Concurrency of claims and limits | Double-claiming sites; races in the site limit (count-then-insert). | Normative `FOR UPDATE SKIP LOCKED` claim with a 2-claimer test (T-16); `pg_advisory_xact_lock` around count+insert with a concurrent-create test (T-46). Everything runs with `-race`. |
-| R-4 | SSRF protection | Bypass via redirects, DNS rebinding, IPv4-mapped IPv6, NAT64, or environment proxies; Happy Eyeballs may try a second address after one is blocked. | Guard in `net.Dialer.Control` (sees the real IP for every connection incl. redirects), `Unmap()` before matching, NAT64 ranges in the table, `Proxy: nil`, `DisableKeepAlives`. Registration rejects a host if *any* address is blocked. Tests T-33–T-38. |
+| R-3 | Concurrency of claims and limits | Double-claiming sites; races in the site limit (count-then-insert). | Normative `FOR UPDATE SKIP LOCKED` claim with a 2-claimer test (T-16); `pg_advisory_xact_lock` around count+insert with a concurrent-create test (T-40). Everything runs with `-race`. |
+| R-4 | SSRF protection | Bypass via redirects, DNS rebinding, IPv4-mapped IPv6, NAT64, or environment proxies; Happy Eyeballs may try a second address after one is blocked. | Guard in `net.Dialer.Control` (sees the real IP for every connection incl. redirects), `Unmap()` before matching, NAT64 ranges in the table, `Proxy: nil`, `DisableKeepAlives`. Registration rejects a host if *any* address is blocked. Tests T-33–T-35. |
 | R-5 | Timestamp precision | Go has nanoseconds, `timestamptz` microseconds: equality checks, cursors and `streak_started_at` comparisons drift. | `clock` truncates to µs (T-02); cursors encode µs (T-21); never use SQL `now()`. |
 | R-6 | Flaky integration/e2e tests | Container startup time, timing assertions, shuffled order, port reuse. | One container per package; `TRUNCATE … RESTART IDENTITY` between tests; `waitFor` polling with deadlines, no fixed sleeps; ephemeral ports (`127.0.0.1:0`); assertions on DB timestamps (`status_changed_at` vs `checked_at`) instead of wall-clock counts where possible; `-count=3/5` runs required for timing-sensitive tasks. |
 | R-7 | `synctest` limits | Real network I/O inside a `synctest` bubble does not block "durably" → hangs or flakiness. | `synctest` only for pure loops with fakes (pool, scheduler, dispatcher, retention, backoff); checker retry tests use real time with 10 ms delays. |
 | R-8 | `ServeMux` JSON 404/405 | Go's mux writes plain-text 404/405; FR/§7.2 require problem JSON with `Allow`. | Catch-all `/` route for 404; detect mux-internal handler (empty pattern) and rewrite 405 bodies while keeping `Allow` (T-20); tests for both. |
-| R-9 | Outbox semantics | Head-of-line FIFO with `SKIP LOCKED` could skip a not-yet-due head and send later messages first; row lock held during `Send`. | Dispatcher waits when the head is not due instead of skipping (T-66); single dispatcher (A-3); `Send` bounded by `TELEGRAM_TIMEOUT`; FIFO test FR-21 AC5. |
-| R-10 | Secrets leakage | `*url.Error` from the Telegram client contains the token; DSN password in connect errors or config dumps. | Redaction in the Telegram client (T-64), `Summary()` masking (T-05, T-68, T-79), dedicated tests asserting absence in logs, `last_error`, problem bodies, `/metrics`. |
+| R-9 | Outbox semantics | Head-of-line FIFO with `SKIP LOCKED` could skip a not-yet-due head and send later messages first; row lock held during `Send`. | Dispatcher waits when the head is not due instead of skipping (T-50); single dispatcher (A-3); `Send` bounded by `TELEGRAM_TIMEOUT`; FIFO test FR-21 AC5. |
+| R-10 | Secrets leakage | `*url.Error` from the Telegram client contains the token; DSN password in connect errors or config dumps. | Redaction in the Telegram client (T-49), `Summary()` masking (T-05, T-52, T-59), dedicated tests asserting absence in logs, `last_error`, problem bodies, `/metrics`. |
 | R-11 | Coverage gate | `internal/app` (only exercised end to end) and new packages can drag totals below 80 %; merging profiles from different tags double-counts blocks. | Integration test for `app` (T-26, S-10); merge by block key (T-03); every task runs `make cover-check`. |
-| R-12 | DB outage test | Restarted container gets a new host port (S-5). pgxpool keeps dead connections. | In-test TCP proxy (T-83); rely on pgxpool health checks; ensure loops log once per tick and never exit. |
-| R-13 | Template byte-exactness | `text/template` whitespace and trailing newlines break golden tests; emoji encoding. | Templates stored as files without trailing newline, trim markers reviewed, golden comparison byte-for-byte (T-58). |
+| R-12 | DB outage test | Restarted container gets a new host port (S-5). pgxpool keeps dead connections. | In-test TCP proxy (T-61); rely on pgxpool health checks; ensure loops log once per tick and never exit. |
+| R-13 | Template byte-exactness | `text/template` whitespace and trailing newlines break golden tests; emoji encoding. | Templates stored as files without trailing newline, trim markers reviewed, golden comparison byte-for-byte (T-46). |
 | R-14 | Lint noise | `gosec` G107 (request with variable URL) and G112 on the checker / server; `noctx`. | Server timeouts from Stage 1 (S-3); requests built with `NewRequestWithContext`; justified `//nolint:gosec // reason` only where the URL is user-supplied by design. |
-| R-15 | Load-test realism | macOS Docker Desktop distorts RSS/CPU; 10-minute runs are too slow for PR CI. | Subprocess app on Linux for measurements; `LOAD_DURATION` for dry runs; full run only via `workflow_dispatch` (T-87, T-89). |
+| R-15 | Load-test realism | macOS Docker Desktop distorts RSS/CPU; 10-minute runs are too slow for PR CI. | Subprocess app on Linux for measurements; `LOAD_DURATION` for dry runs; full run only via `workflow_dispatch` (T-64, T-65). |
 | R-16 | Dependency creep | `expfmt`, `client_model`, tool directives, assertion libs slip into `go.mod` (NFR-15). | S-6/S-7 decisions; the standard DoD runs the `go list -m` check on every task. |
-| R-17 | Budget rule interplay | Changing `CHECK_RETRIES`, interval or timeout can make an existing site violate the budget; overlapping checks of one site. | Validation at config load and on create/patch against resulting values (T-22, T-40, T-41, T-47); claim moves `next_check_at` forward before the check starts. |
+| R-17 | Budget rule interplay | Changing `CHECK_RETRIES`, interval or timeout can make an existing site violate the budget; overlapping checks of one site. | Validation at config load and on create/patch against resulting values (T-22, T-36, T-39); claim moves `next_check_at` forward before the check starts. |
 
 ---
 
