@@ -1271,8 +1271,8 @@ of them before the affected task starts.
     `GET /api/v1/sites/{id}/uptime?period=30d`, recording per-endpoint latencies; asserts p95 ≤ 50 ms and ≤ 150 ms
     respectively and prints them in the report.
 - **Definition of done:**
-  - [ ] `LOAD_DURATION=2m make loadtest` runs end to end and prints the report (thresholds scaled: checks per site 1–3), including the API latency percentiles.
-  - [ ] Report helpers (percentile from buckets, parsing `/proc` status) are unit-tested in `report_test.go`.
+  - [x] `LOAD_DURATION=2m make loadtest` runs end to end and prints the report (thresholds scaled: checks per site 1–3), including the API latency percentiles.
+  - [x] Report helpers (percentile from buckets, parsing `/proc` status) are unit-tested in `report_test.go`.
 - **Verification:** `LOAD_DURATION=2m make loadtest`; `go test -tags load -run APILatency -v ./test/load/...`
 - **Commit message:** `test(load): add load tests for 1000 sites and API latency`
 

@@ -15,7 +15,7 @@ IMAGE ?= upwatch:dev
 # govulncheck is run with `go run` at a pinned version, not a go.mod tool line (PLAN S-7).
 GOVULNCHECK_VERSION ?= v1.10.0
 
-.PHONY: help build run test test-integration test-e2e test-all cover cover-check lint fmt vuln migrate-up migrate-down docker-build up down logs
+.PHONY: help build run test test-integration test-e2e test-all loadtest cover cover-check lint fmt vuln migrate-up migrate-down docker-build up down logs
 
 help: ## List available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -37,6 +37,11 @@ test-e2e: ## Run end-to-end tests: the whole app in-process against Postgres (ne
 	go test -race -count=1 -shuffle=on -tags e2e ./test/e2e/...
 
 test-all: test test-integration test-e2e ## Run unit, integration and e2e tests
+
+# The load test measures a release build of the app as a subprocess, so it runs
+# without -race. LOAD_DURATION (default 10m) shortens the NFR-1 window for dry runs.
+loadtest: ## Run the NFR-1–NFR-3 load test and print its report (needs Docker; LOAD_DURATION=2m for a dry run)
+	go test -tags load -count=1 -v -timeout 60m ./test/load/...
 
 migrate-up: build ## Apply pending migrations (needs UPWATCH_DATABASE_URL or a config file)
 	./$(BIN) migrate up

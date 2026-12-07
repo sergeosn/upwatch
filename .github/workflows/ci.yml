@@ -4,12 +4,18 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      load_duration:
+        description: "NFR-1 load test window (LOAD_DURATION), at least 1m"
+        required: false
+        default: "10m"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -128,3 +134,29 @@ jobs:
           fi
       - name: Run version
         run: docker run --rm upwatch:ci version
+
+  # NFR-1–NFR-3 (SPEC §13.4): too slow for every PR, so it runs only when the
+  # workflow is started by hand (PLAN R-15).
+  loadtest:
+    name: loadtest
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Load test (testcontainers, needs Docker)
+        shell: bash
+        env:
+          LOAD_DURATION: ${{ inputs.load_duration }}
+        run: make loadtest 2>&1 | tee loadtest-report.txt
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: loadtest-report
+          path: loadtest-report.txt
+          if-no-files-found: warn
+          retention-days: 30
