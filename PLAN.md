@@ -610,8 +610,8 @@ of them before the affected task starts.
   interval 1 s is `up` within 3 s with ≥ 1 check. E2E-2 (Stage 1): switch target to 500 → `status_changed_at` equals
   `checked_at` of the 3rd failed check; back to 200 → equals the 2nd successful check.
 - **Definition of done:**
-  - [ ] `make test-e2e` passes locally and in the new CI `e2e` job.
-  - [ ] No fixed sleeps in tests; all waits have deadlines.
+  - [x] `make test-e2e` passes locally and in the new CI `e2e` job.
+  - [x] No fixed sleeps in tests; all waits have deadlines.
 - **Verification:** `make test-e2e`; `go test -race -tags e2e -run 'E2E1|E2E2' ./test/e2e/... -v`
 - **Commit message:** `test(e2e): add harness and happy-path and outage scenarios`
 

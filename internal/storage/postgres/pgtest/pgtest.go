@@ -1,4 +1,4 @@
-//go:build integration
+//go:build integration || e2e
 
 // Package pgtest is the PostgreSQL harness for integration tests (SPEC §13.1).
 //
