@@ -146,6 +146,9 @@ func TestProcessorProcess(t *testing.T) {
 					StreakStartedAt: &streak, StatusChangedAt: &now,
 				},
 				Transition: &Transition{From: domain.StatusUp, To: domain.StatusDown, At: now},
+				OpenIncident: &IncidentOpen{
+					StartedAt: streak, Cause: "http_status: 500 Internal Server Error",
+				},
 			},
 			wantCheck: map[string]any{
 				"site_id": float64(7), "success": false, "status_code": float64(500),

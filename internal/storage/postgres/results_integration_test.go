@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"testing"
@@ -314,4 +315,196 @@ func TestRecordResultReportsDatabaseErrors(t *testing.T) {
 	if applied, err := s.RecordResult(t.Context(), r, 0, evaluator(r, new(int))); err == nil || applied {
 		t.Errorf("RecordResult(closed store) = (%v, %v), want (false, error)", applied, err)
 	}
+}
+
+// readIncidents returns every incident of siteID ordered by id.
+func readIncidents(t *testing.T, conn *pgx.Conn, siteID int64) []domain.Incident {
+	t.Helper()
+	rows, err := conn.Query(t.Context(),
+		`SELECT id, site_id, started_at, resolved_at, cause, close_reason
+		 FROM incidents WHERE site_id = $1 ORDER BY id`, siteID)
+	if err != nil {
+		t.Fatalf("read incidents: %v", err)
+	}
+	incidents, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Incident, error) {
+		var in domain.Incident
+		err := row.Scan(&in.ID, &in.SiteID, &in.StartedAt, &in.ResolvedAt, &in.Cause, &in.CloseReason)
+		return in, err
+	})
+	if err != nil {
+		t.Fatalf("read incidents: %v", err)
+	}
+	return incidents
+}
+
+func countIncidents(t *testing.T, conn *pgx.Conn) int {
+	t.Helper()
+	var n int
+	if err := conn.QueryRow(t.Context(), `SELECT count(*) FROM incidents`).Scan(&n); err != nil {
+		t.Fatalf("count incidents: %v", err)
+	}
+	return n
+}
+
+// assertIncident compares an incident with want; timestamps are compared as instants.
+func assertIncident(t *testing.T, label string, got, want domain.Incident) {
+	t.Helper()
+	eqTime := func(a, b *time.Time) bool {
+		if a == nil || b == nil {
+			return a == b
+		}
+		return a.Equal(*b)
+	}
+	eqStr := func(a, b *string) bool {
+		if a == nil || b == nil {
+			return a == b
+		}
+		return *a == *b
+	}
+	if got.ID != want.ID || got.SiteID != want.SiteID || !got.StartedAt.Equal(want.StartedAt) ||
+		!eqTime(got.ResolvedAt, want.ResolvedAt) || got.Cause != want.Cause || !eqStr(got.CloseReason, want.CloseReason) {
+		show := func(in domain.Incident) string {
+			resolved, reason := "<nil>", "<nil>"
+			if in.ResolvedAt != nil {
+				resolved = in.ResolvedAt.UTC().Format(time.RFC3339Nano)
+			}
+			if in.CloseReason != nil {
+				reason = *in.CloseReason
+			}
+			return fmt.Sprintf("{id=%d site=%d started=%s resolved=%s cause=%q reason=%s}", in.ID, in.SiteID,
+				in.StartedAt.UTC().Format(time.RFC3339Nano), resolved, in.Cause, reason)
+		}
+		t.Errorf("%s = %s, want %s", label, show(got), show(want))
+	}
+}
+
+// recordSequence stores one result per entry (true = success), one minute
+// apart starting at start + 1 min, and returns the check times.
+func recordSequence(t *testing.T, s *Store, siteID int64, start time.Time, seq ...bool) []time.Time {
+	t.Helper()
+	times := make([]time.Time, len(seq))
+	for i, success := range seq {
+		at := start.Add(time.Duration(i+1) * time.Minute)
+		times[i] = at
+		r := failureResult(siteID, at)
+		if success {
+			r = successResult(siteID, at)
+		}
+		if applied, err := s.RecordResult(t.Context(), r, 0, evaluator(r, new(int))); err != nil || !applied {
+			t.Fatalf("result %d: RecordResult = (%v, %v), want (true, nil)", i+1, applied, err)
+		}
+	}
+	return times
+}
+
+// FR-17 AC1, AC2, FR-15 AC2: a down → up sequence creates exactly one
+// incident, started at the first failed check of the streak and resolved at
+// the first successful check with close_reason = recovered. A second outage
+// opens a new incident and leaves the first one untouched.
+func TestRecordResultIncidentLifecycle(t *testing.T) {
+	s := newResultStore(t, clock.NewFake(siteTestNow.Add(time.Hour)))
+	conn := rawConn(t)
+	site := mustCreateSite(t, s, newSite("https://example.com/a", true))
+	other := mustCreateSite(t, s, newSite("https://example.com/b", true))
+	cause := "timeout: request timed out after 10s"
+
+	// up, fail ×3 → down (row 6), fail (row 7), success (row 8), success → up (row 9).
+	at := recordSequence(t, s, site.ID, siteTestNow, true, false, false, false, false, true)
+	firstFail := at[1]
+	got := readIncidents(t, conn, site.ID)
+	if len(got) != 1 {
+		t.Fatalf("while down: %d incidents, want 1", len(got))
+	}
+	assertIncident(t, "open incident", got[0], domain.Incident{ID: 1, SiteID: site.ID, StartedAt: firstFail, Cause: cause})
+
+	more := recordSequence(t, s, site.ID, at[len(at)-1], true)
+	firstSuccess := at[5]
+	got = readIncidents(t, conn, site.ID)
+	if len(got) != 1 {
+		t.Fatalf("after recovery: %d incidents, want 1", len(got))
+	}
+	first := domain.Incident{
+		ID: 1, SiteID: site.ID, StartedAt: firstFail, Cause: cause,
+		ResolvedAt: &firstSuccess, CloseReason: ptr(domain.CloseReasonRecovered),
+	}
+	assertIncident(t, "resolved incident", got[0], first)
+	if st := mustGetSite(t, s, site.ID); st.Status != domain.StatusUp {
+		t.Fatalf("site status = %s, want up", st.Status)
+	}
+
+	// Another site going down does not touch this site's incidents.
+	recordSequence(t, s, other.ID, siteTestNow, false, false, false)
+
+	// Second outage: unknown/up → down again opens incident 3 (2 belongs to other).
+	again := recordSequence(t, s, site.ID, more[0], false, false, false)
+	got = readIncidents(t, conn, site.ID)
+	if len(got) != 2 {
+		t.Fatalf("after second outage: %d incidents, want 2", len(got))
+	}
+	assertIncident(t, "first incident after second outage", got[0], first)
+	assertIncident(t, "second incident", got[1], domain.Incident{ID: 3, SiteID: site.ID, StartedAt: again[0], Cause: cause})
+	if n := countIncidents(t, conn); n != 3 {
+		t.Errorf("incidents total = %d, want 3", n)
+	}
+}
+
+// FR-15 AC2 with incidents: a failing statement rolls back the check, the
+// site update and the incident change together.
+func TestRecordResultRollsBackWithIncidentDecision(t *testing.T) {
+	t.Run("site update fails", func(t *testing.T) {
+		s := newResultStore(t, clock.NewFake(siteTestNow.Add(time.Hour)))
+		conn := rawConn(t)
+		site := mustCreateSite(t, s, newSite("https://example.com/a", true))
+		before := mustGetSite(t, s, site.ID)
+
+		bad := failureResult(site.ID, siteTestNow.Add(time.Minute))
+		applied, err := s.RecordResult(t.Context(), bad, 0, func(domain.Site, int) (monitor.Decision, string) {
+			return monitor.Decision{
+				Next: monitor.SiteState{
+					Status: domain.StatusDown, ConsecutiveFailures: 1, ConsecutiveSuccesses: 1,
+				},
+				OpenIncident: &monitor.IncidentOpen{StartedAt: bad.CheckedAt, Cause: "timeout: t"},
+			}, ""
+		})
+		if err == nil || applied {
+			t.Fatalf("RecordResult = (%v, %v), want (false, constraint violation)", applied, err)
+		}
+		if n := countChecks(t, conn); n != 0 {
+			t.Errorf("checks count = %d, want 0", n)
+		}
+		if n := countIncidents(t, conn); n != 0 {
+			t.Errorf("incidents count = %d, want 0", n)
+		}
+		assertSite(t, "site", mustGetSite(t, s, site.ID), before)
+	})
+
+	t.Run("incident insert fails", func(t *testing.T) {
+		s := newResultStore(t, clock.NewFake(siteTestNow.Add(time.Hour)))
+		conn := rawConn(t)
+		site := mustCreateSite(t, s, newSite("https://example.com/a", true))
+		// Bring the site to up with two failures, then plant an open incident
+		// so that the down transition's insert violates the one-open index.
+		recordSequence(t, s, site.ID, siteTestNow, true, false, false)
+		if _, err := conn.Exec(t.Context(),
+			`INSERT INTO incidents (site_id, started_at, cause) VALUES ($1, $2, 'other: planted')`,
+			site.ID, siteTestNow); err != nil {
+			t.Fatalf("plant incident: %v", err)
+		}
+		before := mustGetSite(t, s, site.ID)
+		checksBefore := countChecks(t, conn)
+
+		r := failureResult(site.ID, siteTestNow.Add(10*time.Minute))
+		applied, err := s.RecordResult(t.Context(), r, 0, evaluator(r, new(int)))
+		if !isUniqueViolation(err, "incidents_one_open_per_site") || applied {
+			t.Fatalf("RecordResult = (%v, %v), want (false, unique violation of incidents_one_open_per_site)",
+				applied, err)
+		}
+		if n := countChecks(t, conn); n != checksBefore {
+			t.Errorf("checks count = %d, want %d", n, checksBefore)
+		}
+		if got := readIncidents(t, conn, site.ID); len(got) != 1 || got[0].Cause != "other: planted" {
+			t.Errorf("incidents = %+v, want only the planted one", got)
+		}
+		assertSite(t, "site", mustGetSite(t, s, site.ID), before)
+	})
 }

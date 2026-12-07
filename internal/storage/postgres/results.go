@@ -21,21 +21,25 @@ import (
 //  2. call eval with the locked site;
 //  3. insert the checks row (checked_at = r.CheckedAt, FR-15 AC1);
 //  4. update the site with the decision's next state,
-//     last_checked_at = r.CheckedAt and updated_at = the store clock.
+//     last_checked_at = r.CheckedAt and updated_at = the store clock;
+//  5. close the site's open incident (decision.CloseIncident, FR-17 AC2);
+//  6. open a new incident (decision.OpenIncident, FR-17 AC1).
 //
 // The site passed to eval has no LastCheck. Any error rolls the transaction
-// back and is returned; the site state then stays as it was.
+// back and is returned; the site state then stays as it was. A second open
+// incident for one site violates incidents_one_open_per_site (FR-17 AC3) and
+// is returned as such an error.
 //
-// This is the Stage 1 subset: transitionsInWindow is always 0 and flapWindow
-// is ignored (flapping, T-60/T-62), the eval message is ignored and no
-// incident or notification is written (T-44, T-61).
+// Not yet implemented: transitionsInWindow is always 0 and flapWindow is
+// ignored (flapping), the eval message is ignored and no notification is
+// written (Stage 3).
 func (s *Store) RecordResult(
 	ctx context.Context,
 	r domain.CheckResult,
 	flapWindow time.Duration,
 	eval func(site domain.Site, transitionsInWindow int) (monitor.Decision, string),
 ) (applied bool, err error) {
-	_ = flapWindow // transitions in the window are counted from Stage 3 (T-62).
+	_ = flapWindow // transitions in the window are counted from Stage 3.
 
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -54,12 +58,15 @@ func (s *Store) RecordResult(
 		return false, nil
 	}
 
-	decision, _ := eval(site, 0) // the message is stored with notifications (T-61).
+	decision, _ := eval(site, 0) // the message is stored with notifications (Stage 3).
 
 	if err := insertCheckRow(ctx, tx, r); err != nil {
 		return false, fmt.Errorf("record result for site %d: %w", r.SiteID, err)
 	}
 	if err := updateSiteState(ctx, tx, r, decision.Next, s.clock.Now()); err != nil {
+		return false, fmt.Errorf("record result for site %d: %w", r.SiteID, err)
+	}
+	if err := applyIncident(ctx, tx, r.SiteID, decision); err != nil {
 		return false, fmt.Errorf("record result for site %d: %w", r.SiteID, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -130,6 +137,27 @@ func updateSiteState(ctx context.Context, tx pgx.Tx, r domain.CheckResult, next 
 		next.StreakStartedAt, next.Flapping, next.StatusChangedAt,
 		r.CheckedAt, now); err != nil {
 		return fmt.Errorf("update site: %w", err)
+	}
+	return nil
+}
+
+// applyIncident closes and opens incidents as the decision says (SPEC §8.5):
+// first the close, so a site never has two open incidents within the transaction.
+func applyIncident(ctx context.Context, tx pgx.Tx, siteID int64, d monitor.Decision) error {
+	if d.CloseIncident != nil {
+		if _, err := tx.Exec(ctx,
+			`UPDATE incidents SET resolved_at = $2, close_reason = $3
+			 WHERE site_id = $1 AND resolved_at IS NULL`,
+			siteID, *d.CloseIncident, domain.CloseReasonRecovered); err != nil {
+			return fmt.Errorf("close incident: %w", err)
+		}
+	}
+	if d.OpenIncident != nil {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO incidents (site_id, started_at, cause) VALUES ($1, $2, $3)`,
+			siteID, d.OpenIncident.StartedAt, d.OpenIncident.Cause); err != nil {
+			return fmt.Errorf("open incident: %w", err)
+		}
 	}
 	return nil
 }

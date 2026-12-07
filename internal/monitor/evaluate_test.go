@@ -3,8 +3,10 @@ package monitor
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sergeosn/upwatch/internal/domain"
 )
@@ -24,6 +26,9 @@ func TestEvaluate(t *testing.T) {
 		SiteID: 7, CheckedAt: now, StatusCode: 500,
 		ErrorKind: domain.ErrorKindHTTPStatus, Error: "500 Internal Server Error", Attempts: 2,
 	}
+	// Rows 3 and 6 open an incident at the failure streak's start (FR-17 AC1).
+	const failCause = "http_status: 500 Internal Server Error"
+	openAtStreak := &IncidentOpen{StartedAt: streak, Cause: failCause}
 
 	tests := []struct {
 		name   string
@@ -95,7 +100,8 @@ func TestEvaluate(t *testing.T) {
 					Status: domain.StatusDown, ConsecutiveFailures: 3,
 					StreakStartedAt: &streak, StatusChangedAt: &now,
 				},
-				Transition: &Transition{From: domain.StatusUnknown, To: domain.StatusDown, At: now},
+				Transition:   &Transition{From: domain.StatusUnknown, To: domain.StatusDown, At: now},
+				OpenIncident: openAtStreak,
 			},
 		},
 		{
@@ -110,7 +116,8 @@ func TestEvaluate(t *testing.T) {
 					Status: domain.StatusDown, ConsecutiveFailures: 5,
 					StreakStartedAt: &streak, StatusChangedAt: &now,
 				},
-				Transition: &Transition{From: domain.StatusUnknown, To: domain.StatusDown, At: now},
+				Transition:   &Transition{From: domain.StatusUnknown, To: domain.StatusDown, At: now},
+				OpenIncident: openAtStreak,
 			},
 		},
 		// Row 4: up + success → up.
@@ -181,7 +188,8 @@ func TestEvaluate(t *testing.T) {
 					Status: domain.StatusDown, ConsecutiveFailures: 3,
 					StreakStartedAt: &streak, StatusChangedAt: &now,
 				},
-				Transition: &Transition{From: domain.StatusUp, To: domain.StatusDown, At: now},
+				Transition:   &Transition{From: domain.StatusUp, To: domain.StatusDown, At: now},
+				OpenIncident: openAtStreak,
 			},
 		},
 		{
@@ -197,7 +205,8 @@ func TestEvaluate(t *testing.T) {
 					Status: domain.StatusDown, ConsecutiveFailures: 6,
 					StreakStartedAt: &streak, StatusChangedAt: &now,
 				},
-				Transition: &Transition{From: domain.StatusUp, To: domain.StatusDown, At: now},
+				Transition:   &Transition{From: domain.StatusUp, To: domain.StatusDown, At: now},
+				OpenIncident: openAtStreak,
 			},
 		},
 		// Row 7: down + failure → down.
@@ -255,7 +264,8 @@ func TestEvaluate(t *testing.T) {
 					Status: domain.StatusUp, ConsecutiveSuccesses: 2,
 					StreakStartedAt: &streak, StatusChangedAt: &now,
 				},
-				Transition: &Transition{From: domain.StatusDown, To: domain.StatusUp, At: now},
+				Transition:    &Transition{From: domain.StatusDown, To: domain.StatusUp, At: now},
+				CloseIncident: &streak,
 			},
 		},
 		{
@@ -271,7 +281,8 @@ func TestEvaluate(t *testing.T) {
 					Status: domain.StatusUp, ConsecutiveSuccesses: 5,
 					StreakStartedAt: &streak, StatusChangedAt: &now,
 				},
-				Transition: &Transition{From: domain.StatusDown, To: domain.StatusUp, At: now},
+				Transition:    &Transition{From: domain.StatusDown, To: domain.StatusUp, At: now},
+				CloseIncident: &streak,
 			},
 		},
 		// Unrelated fields pass through unchanged.
@@ -288,7 +299,8 @@ func TestEvaluate(t *testing.T) {
 					Status: domain.StatusDown, ConsecutiveFailures: 3, Flapping: true,
 					StreakStartedAt: &streak, StatusChangedAt: &now,
 				},
-				Transition: &Transition{From: domain.StatusUp, To: domain.StatusDown, At: now},
+				Transition:   &Transition{From: domain.StatusUp, To: domain.StatusDown, At: now},
+				OpenIncident: openAtStreak,
 			},
 		},
 	}
@@ -311,7 +323,7 @@ func TestEvaluate(t *testing.T) {
 }
 
 // TestEvaluateIgnoresTransitionsInWindow pins Stage 1 behavior: flapping is
-// not evaluated until T-60, so the window count must not change the decision.
+// not evaluated until Stage 3, so the window count must not change the decision.
 func TestEvaluateIgnoresTransitionsInWindow(t *testing.T) {
 	t.Parallel()
 
@@ -344,6 +356,97 @@ func TestEvaluateTimestampsDoNotAlias(t *testing.T) {
 	if !got.Next.StatusChangedAt.Equal(now) || !got.Transition.At.Equal(now) {
 		t.Errorf("changing StreakStartedAt changed other timestamps: %s", fmtDecision(got))
 	}
+
+	// Recovery: the incident's resolved_at must not share the streak pointer.
+	streak := now.Add(-time.Minute)
+	down := SiteState{Status: domain.StatusDown, ConsecutiveSuccesses: 1, StreakStartedAt: &streak}
+	rec := Evaluate(Policy{FailureThreshold: 3, RecoveryThreshold: 2}, down, r, 0)
+	if rec.CloseIncident == nil || rec.CloseIncident == rec.Next.StreakStartedAt {
+		t.Fatalf("CloseIncident = %v aliases StreakStartedAt or is nil", rec.CloseIncident)
+	}
+	*rec.Next.StreakStartedAt = now.Add(time.Hour)
+	if !rec.CloseIncident.Equal(now.Add(-time.Minute)) {
+		t.Errorf("changing StreakStartedAt changed CloseIncident: %s", fmtDecision(rec))
+	}
+}
+
+// FR-17 AC1: the cause is "<error_kind>: <error>" and never exceeds the
+// incidents.cause limit, even for an error text longer than the checker emits.
+func TestEvaluateIncidentCause(t *testing.T) {
+	t.Parallel()
+
+	p := Policy{FailureThreshold: 1, RecoveryThreshold: 1}
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name string
+		kind domain.ErrorKind
+		err  string
+		want string
+	}{
+		{"short", domain.ErrorKindDNS, "no such host", "dns: no such host"},
+		{
+			name: "exactly the limit",
+			kind: domain.ErrorKindOther,
+			err:  strings.Repeat("x", MaxCauseBytes-len("other: ")),
+			want: "other: " + strings.Repeat("x", MaxCauseBytes-len("other: ")),
+		},
+		{
+			name: "ascii over the limit",
+			kind: domain.ErrorKindOther,
+			err:  strings.Repeat("x", 1000),
+			want: "other: " + strings.Repeat("x", MaxCauseBytes-len("other: ")),
+		},
+		{
+			// "other: " is 7 bytes; 3-byte runes end at byte 598, the next
+			// one would straddle 600 and must be dropped whole.
+			name: "multibyte rune at the limit",
+			kind: domain.ErrorKindOther,
+			err:  strings.Repeat("€", 300),
+			want: "other: " + strings.Repeat("€", (MaxCauseBytes-len("other: "))/3),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := domain.CheckResult{SiteID: 1, CheckedAt: now, ErrorKind: tt.kind, Error: tt.err, Attempts: 1}
+			got := Evaluate(p, SiteState{Status: domain.StatusUp}, r, 0)
+			if got.OpenIncident == nil {
+				t.Fatalf("Evaluate() = %s, want an incident to open", fmtDecision(got))
+			}
+			c := got.OpenIncident.Cause
+			if c != tt.want {
+				t.Errorf("cause = %q (%d bytes), want %q (%d bytes)", c, len(c), tt.want, len(tt.want))
+			}
+			if len(c) > MaxCauseBytes || !utf8.ValidString(c) {
+				t.Errorf("cause has %d bytes (valid UTF-8: %t), want ≤ %d valid bytes",
+					len(c), utf8.ValidString(c), MaxCauseBytes)
+			}
+		})
+	}
+}
+
+// A stored state without a streak start (not produced by Evaluate) still
+// yields incident timestamps: the current check's time is used.
+func TestEvaluateIncidentWithoutStreakStart(t *testing.T) {
+	t.Parallel()
+
+	p := Policy{FailureThreshold: 3, RecoveryThreshold: 2}
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+
+	fail := domain.CheckResult{SiteID: 1, CheckedAt: now, ErrorKind: domain.ErrorKindTimeout, Error: "t", Attempts: 1}
+	down := Evaluate(p, SiteState{Status: domain.StatusUp, ConsecutiveFailures: 2}, fail, 0)
+	want := &IncidentOpen{StartedAt: now, Cause: "timeout: t"}
+	if !reflect.DeepEqual(down.OpenIncident, want) || down.CloseIncident != nil {
+		t.Errorf("down: Evaluate() = %s, want open %+v", fmtDecision(down), *want)
+	}
+
+	ok := domain.CheckResult{SiteID: 1, CheckedAt: now, Success: true, StatusCode: 200, Attempts: 1}
+	up := Evaluate(p, SiteState{Status: domain.StatusDown, ConsecutiveSuccesses: 1}, ok, 0)
+	if up.CloseIncident == nil || !up.CloseIncident.Equal(now) || up.OpenIncident != nil {
+		t.Errorf("up: Evaluate() = %s, want close at %s", fmtDecision(up), now.Format(time.RFC3339))
+	}
 }
 
 func cloneState(s SiteState) SiteState {
@@ -370,8 +473,13 @@ func fmtDecision(d Decision) string {
 	if d.Transition != nil {
 		tr = fmt.Sprintf("%s->%s@%s", d.Transition.From, d.Transition.To, d.Transition.At.Format(time.RFC3339Nano))
 	}
+	open := "<nil>"
+	if d.OpenIncident != nil {
+		open = fmt.Sprintf("%s %q", d.OpenIncident.StartedAt.Format(time.RFC3339Nano), d.OpenIncident.Cause)
+	}
 	n := d.Next
-	return fmt.Sprintf("{status=%s failures=%d successes=%d streak=%s flapping=%t changed=%s transition=%s}",
+	return fmt.Sprintf("{status=%s failures=%d successes=%d streak=%s flapping=%t changed=%s transition=%s "+
+		"open=%s close=%s}",
 		n.Status, n.ConsecutiveFailures, n.ConsecutiveSuccesses, ts(n.StreakStartedAt), n.Flapping,
-		ts(n.StatusChangedAt), tr)
+		ts(n.StatusChangedAt), tr, open, ts(d.CloseIncident))
 }

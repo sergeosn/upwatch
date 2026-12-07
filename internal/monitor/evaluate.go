@@ -3,6 +3,7 @@ package monitor
 
 import (
 	"time"
+	"unicode/utf8"
 
 	"github.com/sergeosn/upwatch/internal/domain"
 )
@@ -31,21 +32,36 @@ type Transition struct {
 	At       time.Time
 }
 
+// MaxCauseBytes is the size limit of an incident cause (SPEC §6.3).
+const MaxCauseBytes = 600
+
+// IncidentOpen describes an incident to open (SPEC §5.2, FR-17 AC1).
+type IncidentOpen struct {
+	StartedAt time.Time // first failed check of the triggering streak
+	Cause     string    // "<error_kind>: <error>", at most MaxCauseBytes
+}
+
 // Decision is the outcome of evaluating one check (SPEC §5.2).
 //
-// Incident fields are added in T-43 and notification fields in T-60 (PLAN S-9).
+// Notification and flapping fields are added in Stage 3 (T-45, PLAN S-9).
 type Decision struct {
-	Next       SiteState
-	Transition *Transition // nil = status unchanged
+	Next          SiteState
+	Transition    *Transition   // nil = status unchanged
+	OpenIncident  *IncidentOpen // set on a transition to down (rows 3, 6)
+	CloseIncident *time.Time    // resolved_at, close_reason "recovered" (row 9)
 }
 
 // Evaluate applies one check result to the site state using the transition
 // table of SPEC §8.4. It is pure: no I/O, no clock.
 //
 // transitionsInWindow counts transitions in (r.CheckedAt - FlapWindow, r.CheckedAt],
-// excluding the current check. It is ignored until flapping protection lands (T-60).
+// excluding the current check. It is ignored until flapping protection lands (Stage 3).
+//
+// A transition to down opens an incident that starts at the failure streak's
+// start; a transition from down to up closes it at the success streak's start
+// (FR-17).
 func Evaluate(p Policy, s SiteState, r domain.CheckResult, transitionsInWindow int) Decision {
-	_ = transitionsInWindow // used from T-60 (flapping protection)
+	_ = transitionsInWindow // used from Stage 3 (flapping protection)
 
 	next := s
 	if r.Success {
@@ -69,10 +85,41 @@ func Evaluate(p Policy, s SiteState, r domain.CheckResult, transitionsInWindow i
 
 	next.Status = to
 	next.StatusChangedAt = timePtr(r.CheckedAt)
-	return Decision{
+	d := Decision{
 		Next:       next,
 		Transition: &Transition{From: s.Status, To: to, At: r.CheckedAt},
 	}
+	switch {
+	case to == domain.StatusDown: // rows 3, 6
+		d.OpenIncident = &IncidentOpen{StartedAt: streakStart(next, r), Cause: cause(r)}
+	case s.Status == domain.StatusDown: // row 9
+		d.CloseIncident = timePtr(streakStart(next, r))
+	}
+	return d
+}
+
+// streakStart returns the start of the streak that caused a transition
+// (FR-17 AC1, AC2). The counters were already updated, so the streak start is
+// set; r.CheckedAt is a fallback for a stored state that lacks it.
+func streakStart(next SiteState, r domain.CheckResult) time.Time {
+	if next.StreakStartedAt != nil {
+		return *next.StreakStartedAt
+	}
+	return r.CheckedAt
+}
+
+// cause formats the incident cause of a failed check as "<error_kind>: <error>"
+// (FR-17 AC1), cut to at most MaxCauseBytes on a UTF-8 boundary.
+func cause(r domain.CheckResult) string {
+	c := string(r.ErrorKind) + ": " + r.Error
+	if len(c) <= MaxCauseBytes {
+		return c
+	}
+	c = c[:MaxCauseBytes]
+	for len(c) > 0 && !utf8.ValidString(c) {
+		c = c[:len(c)-1]
+	}
+	return c
 }
 
 // nextStatus returns the status after the counters of s were updated

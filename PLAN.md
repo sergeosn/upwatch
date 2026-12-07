@@ -777,10 +777,10 @@ of them before the affected task starts.
   - `RecordResult`, inside the same transaction: on `CloseIncident`, `UPDATE incidents SET resolved_at, close_reason =
     'recovered' WHERE site_id = $1 AND resolved_at IS NULL`; on `OpenIncident`, `INSERT INTO incidents`.
 - **Definition of done:**
-  - [ ] FR-17 AC3: inserting a second open incident for one site fails with a unique violation (integration test); up/down/up test now covers version 2.
-  - [ ] Evaluate table rows 3, 6, 9 assert incident fields; all other rows assert nil; `monitor` coverage ≥ 95 %.
-  - [ ] Sequence of results down → up creates one incident with `started_at` = first failed check and `resolved_at` = first successful check, `close_reason = recovered`.
-  - [ ] Rollback test still holds with an incident decision present.
+  - [x] FR-17 AC3: inserting a second open incident for one site fails with a unique violation (integration test); up/down/up test now covers version 2.
+  - [x] Evaluate table rows 3, 6, 9 assert incident fields; all other rows assert nil; `monitor` coverage ≥ 95 %.
+  - [x] Sequence of results down → up creates one incident with `started_at` = first failed check and `resolved_at` = first successful check, `close_reason = recovered`.
+  - [x] Rollback test still holds with an incident decision present.
 - **Verification:** `go test -race -cover ./internal/monitor/...`; `go test -race -tags integration -run 'Migrat|Incident|RecordResult' ./internal/storage/postgres/...`
 - **Commit message:** `feat(monitor): open and close incidents with check results`
 
