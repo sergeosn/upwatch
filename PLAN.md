@@ -79,6 +79,7 @@ of them before the affected task starts.
 | S-9 | `monitor.Decision` / `monitor.Policy` contain incident, notification and flapping fields that only make sense in Stages 2–3. | Fields are added in the stage that populates them (T-17 → T-37 → T-45); the final shape equals SPEC §5.2. | T-17, T-37, T-45 |
 | S-10 | NFR-14 coverage is measured on unit + integration profiles only, but `internal/app` is otherwise exercised only by e2e. | T-26 adds an `integration`-tagged `internal/app` test (start, ready, shutdown) so `app` contributes coverage. | T-26 |
 | S-11 | Glossary "Uptime %" points to "Section 7.6.2", which does not exist. | Read as §7.4.7. | — |
+| S-12 | §14.2 names a `golang:1.25-alpine` builder and CI takes Go from `go.mod`, but Go 1.25 no longer gets standard-library security fixes, so `govulncheck` (NFR-10) fails on every 1.25.x. | `go.mod` keeps `go 1.25.7` as the language floor (A-9) and adds `toolchain go1.26.11`, which `actions/setup-go@v6` uses in CI. The Dockerfile builder is `golang:1.26-alpine`. When a new stdlib CVE fails `make vuln`, raise the `toolchain` patch version. | T-01, T-30, T-62 |
 
 ---
 
@@ -1446,7 +1447,7 @@ curl -s 'localhost:8080/api/v1/sites?limit=1'   # {"items":[{...}],"next_cursor"
 curl -s -X POST localhost:8080/api/v1/sites -H 'Content-Type: application/json' -d '{"url":"ftp://x"}'
 # 422 application/problem+json, errors[0].code = "scheme_not_allowed"
 curl -si -X DELETE localhost:8080/api/v1/sites/1 | head -1   # HTTP/1.1 405 (method_not_allowed problem)
-docker compose run --rm upwatch version          # upwatch <ver> (commit <sha>, built <ts>, go1.25.x)
+docker compose run --rm upwatch version          # upwatch <ver> (commit <sha>, built <ts>, go1.26.x)
 docker compose stop upwatch && docker compose logs upwatch | grep -E 'shutting down|stopped'
 docker compose down
 ```

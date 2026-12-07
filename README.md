@@ -345,7 +345,7 @@ An invalid value stops startup with exit code 2 and a list of every invalid key.
 
 ## Development
 
-Prerequisites: Go 1.25, Docker (for integration and e2e tests, and the compose stack), [golangci-lint](https://golangci-lint.run/) v2.
+Prerequisites: Go 1.25 or newer (with the default `GOTOOLCHAIN=auto`, Go downloads the 1.26 toolchain pinned in `go.mod`, the same one CI uses), Docker (for integration and e2e tests, and the compose stack), [golangci-lint](https://golangci-lint.run/) v2.
 
 Run `make` to list every target. The main ones:
 

@@ -3,7 +3,9 @@
 # upwatch container image (SPEC §14.2, NFR-10).
 # Build with `make docker-build`, which passes VERSION, COMMIT and DATE.
 
-FROM golang:1.25-alpine AS builder
+# Go 1.26 builder, not 1.25: Go 1.25 no longer receives standard-library
+# security fixes (PLAN §1.4 S-12). go.mod keeps `go 1.25.7` as the floor.
+FROM golang:1.26-alpine AS builder
 
 ARG VERSION=dev
 ARG COMMIT=none
