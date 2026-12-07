@@ -308,8 +308,8 @@ of them before the affected task starts.
   goose `Provider` over `migrations.FS` with `lock.NewPostgresSessionLocker` (advisory lock), and runs `up`, `down`
   (one step) or `status`. Runs against a real database are tested in T-12.
 - **Definition of done:**
-  - [ ] Unit test (no Docker): `Connect` to a closed port with `connectTimeout=2s` fails after ~2 s; `Migrate` with an unreachable DSN returns an error.
-  - [ ] `go.mod` gains only `pgx/v5` and `goose/v3` as direct dependencies.
+  - [x] Unit test (no Docker): `Connect` to a closed port with `connectTimeout=2s` fails after ~2 s; `Migrate` with an unreachable DSN returns an error.
+  - [x] `go.mod` gains only `pgx/v5` and `goose/v3` as direct dependencies.
 - **Verification:** `go test -race ./internal/storage/postgres/...`
 - **Commit message:** `feat(storage): add Postgres connection and goose migration runner`
 
