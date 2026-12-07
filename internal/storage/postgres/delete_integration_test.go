@@ -35,22 +35,34 @@ func countSites(t *testing.T, conn *pgx.Conn) int {
 	return n
 }
 
-// FR-8 AC1, AC2: deleting a site removes it with its checks and incidents
-// (notifications join in T-51); other sites keep theirs. A second delete
-// yields ErrNotFound.
+// FR-8 AC1, AC2: deleting a site removes it with its checks, incidents and
+// notifications, pending ones included; other sites keep theirs. A second
+// delete yields ErrNotFound.
 func TestDeleteSiteCascades(t *testing.T) {
 	s := newResultStore(t, clock.NewFake(siteTestNow))
 	conn := rawConn(t)
 	site := mustCreateSite(t, s, newSite("https://example.com/a", true))
 	other := mustCreateSite(t, s, newSite("https://example.com/b", true))
 
-	// up, then down ×3: checks plus an open incident for both sites.
+	// up, then down ×3: checks, an open incident and a pending down
+	// notification for both sites, plus one sent notification each.
 	recordSequence(t, s, site.ID, siteTestNow, true, false, false, false)
 	recordSequence(t, s, other.ID, siteTestNow, true, false, false, false)
 	for _, id := range []int64{site.ID, other.ID} {
-		if countRows(t, conn, "checks", id) != 4 || countRows(t, conn, "incidents", id) != 1 {
-			t.Fatalf("arrange: site %d has %d checks, %d incidents; want 4, 1", id,
-				countRows(t, conn, "checks", id), countRows(t, conn, "incidents", id))
+		insertOutboxRow(t, conn, outboxRow{siteID: id, state: domain.NotificationSent, sentAt: &siteTestNow})
+		if countRows(t, conn, "checks", id) != 4 || countRows(t, conn, "incidents", id) != 1 ||
+			countRows(t, conn, "notifications", id) != 2 {
+			t.Fatalf("arrange: site %d has %d checks, %d incidents, %d notifications; want 4, 1, 2", id,
+				countRows(t, conn, "checks", id), countRows(t, conn, "incidents", id),
+				countRows(t, conn, "notifications", id))
+		}
+		var pending int
+		if err := conn.QueryRow(t.Context(),
+			`SELECT count(*) FROM notifications WHERE site_id = $1 AND state = 'pending'`, id).Scan(&pending); err != nil {
+			t.Fatalf("count pending: %v", err)
+		}
+		if pending != 1 {
+			t.Fatalf("arrange: site %d has %d pending notifications, want 1", id, pending)
 		}
 	}
 
@@ -58,7 +70,10 @@ func TestDeleteSiteCascades(t *testing.T) {
 		t.Fatalf("DeleteSite(%d) error = %v", site.ID, err)
 	}
 
-	for _, table := range []string{"checks", "incidents"} {
+	if n := countRows(t, conn, "notifications", other.ID); n != 2 {
+		t.Errorf("notifications of the other site = %d, want 2", n)
+	}
+	for _, table := range []string{"checks", "incidents", "notifications"} {
 		if n := countRows(t, conn, table, site.ID); n != 0 {
 			t.Errorf("%s of the deleted site = %d, want 0", table, n)
 		}

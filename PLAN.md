@@ -1038,8 +1038,8 @@ of them before the affected task starts.
   UPDATE SKIP LOCKED`; none → commit, `ok=false`; call `fn`; `UPDATE` state, `attempts = attempts + 1` iff
   `Attempted`, `next_attempt_at`, `last_error` (≤ 512 bytes), `sent_at` when sent; commit. `fn` error → rollback.
 - **Definition of done:**
-  - [ ] Integration: oldest pending row is passed; outcome persisted; a concurrently locked row is skipped by a second caller.
-  - [ ] FR-8 AC2 completed: deleting a site removes its notifications, including pending ones.
+  - [x] Integration: oldest pending row is passed; outcome persisted; a concurrently locked row is skipped by a second caller.
+  - [x] FR-8 AC2 completed: deleting a site removes its notifications, including pending ones.
 - **Verification:** `go test -race -tags integration -run 'Outbox|Delete' ./internal/storage/postgres/...`
 - **Commit message:** `feat(storage): implement transactional outbox for notifications`
 
