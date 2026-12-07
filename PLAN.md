@@ -115,12 +115,12 @@ of them before the affected task starts.
   `main` and on pull requests with jobs `lint` (official golangci-lint action, exact version pinned) and `unit`
   (`actions/setup-go` with `go-version-file: go.mod`, then build, vet, test).
 - **Definition of done:**
-  - [ ] Exactly the 5 files above are added; no file under `internal/`.
-  - [ ] `go build ./...` succeeds; `go.mod` has no dependencies.
-  - [ ] `make` with no target prints the target list.
-  - [ ] `make build` creates `bin/upwatch`; running it exits 0.
-  - [ ] `.golangci.yml` enables every linter and formatter listed in SPEC §14.2 and nothing else.
-  - [ ] CI workflow passes on GitHub (both jobs green).
+  - [x] Exactly the 5 files above are added; no file under `internal/`.
+  - [x] `go build ./...` succeeds; `go.mod` has no dependencies.
+  - [x] `make` with no target prints the target list.
+  - [x] `make build` creates `bin/upwatch`; running it exits 0.
+  - [x] `.golangci.yml` enables every linter and formatter listed in SPEC §14.2 and nothing else.
+  - [x] CI workflow passes on GitHub (both jobs green).
 - **Verification:** `make build && ./bin/upwatch; echo $?` → `0`; `make lint`; `make test`; `make help`
 - **Commit message:** `chore: bootstrap repository skeleton with Makefile, linter config and CI`
 
