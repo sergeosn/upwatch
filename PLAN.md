@@ -1286,7 +1286,7 @@ of them before the affected task starts.
   threshold, and any tuning made. If a threshold fails, fix the cause in this task only if the fix is small; otherwise
   stop and raise it with the human.
 - **Definition of done:**
-  - [ ] All NFR-1, NFR-2, NFR-3 thresholds met and recorded in `docs/loadtest.md`.
+  - [x] All NFR-1, NFR-2, NFR-3 thresholds met and recorded in `docs/loadtest.md`.
 - **Verification:** `make loadtest`
 - **Commit message:** `docs: add load test report`
 
