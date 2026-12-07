@@ -100,6 +100,10 @@ func TestVersion(t *testing.T) {
 	}
 }
 
+// shortAPIToken is a 31-character API_TOKEN, one short of the minimum
+// (FR-29 AC2).
+const shortAPIToken = "0123456789abcdef0123456789abcde"
+
 // FR-35 AC1, FR-31 AC1–AC3: usage and configuration errors exit 2 with a
 // message on stderr.
 func TestUsageAndConfigErrors(t *testing.T) {
@@ -122,6 +126,9 @@ func TestUsageAndConfigErrors(t *testing.T) {
 		{"invalid value", []string{"serve"}, map[string]string{
 			"UPWATCH_DATABASE_URL": unreachableDSN, "UPWATCH_WORKER_COUNT": "0",
 		}, []string{"WORKER_COUNT"}},
+		{"API_TOKEN too short", []string{"serve"}, map[string]string{
+			"UPWATCH_DATABASE_URL": unreachableDSN, "UPWATCH_API_TOKEN": shortAPIToken,
+		}, []string{"API_TOKEN", "at least 32 characters"}},
 		{"missing -config file", []string{"serve", "-config", missing}, validEnv(), []string{"missing.yaml"}},
 		{"missing UPWATCH_CONFIG_FILE", []string{"healthcheck"}, map[string]string{
 			"UPWATCH_DATABASE_URL": unreachableDSN, "UPWATCH_CONFIG_FILE": missing,
@@ -157,6 +164,9 @@ func TestUsageAndConfigErrors(t *testing.T) {
 			}
 			if strings.Contains(stderr, secretPassword) {
 				t.Errorf("stderr contains the password:\n%s", stderr)
+			}
+			if strings.Contains(stderr, shortAPIToken) {
+				t.Errorf("stderr contains the API token:\n%s", stderr)
 			}
 			if h.stdout.String() != "" {
 				t.Errorf("stdout = %q, want empty", h.stdout.String())

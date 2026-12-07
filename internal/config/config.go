@@ -16,6 +16,9 @@ import (
 	"time"
 )
 
+// minAPITokenChars is the shortest accepted API_TOKEN (FR-29 AC2).
+const minAPITokenChars = 32
+
 // EnvPrefix is prepended to a key name to form its environment variable.
 const EnvPrefix = "UPWATCH_"
 
@@ -26,6 +29,8 @@ type Config struct {
 	HTTPReadTimeout       time.Duration // HTTP_READ_TIMEOUT
 	HTTPWriteTimeout      time.Duration // HTTP_WRITE_TIMEOUT
 	HTTPIdleTimeout       time.Duration // HTTP_IDLE_TIMEOUT
+
+	APIToken string // API_TOKEN (secret); empty = no API authentication
 
 	DatabaseURL      string        // DATABASE_URL (secret)
 	DBMaxConns       int           // DB_MAX_CONNS
@@ -207,6 +212,9 @@ func registry() []key {
 		durationKey("HTTP_READ_TIMEOUT", 10*time.Second, func(c *Config) *time.Duration { return &c.HTTPReadTimeout }, positive),
 		durationKey("HTTP_WRITE_TIMEOUT", 30*time.Second, func(c *Config) *time.Duration { return &c.HTTPWriteTimeout }, positive),
 		durationKey("HTTP_IDLE_TIMEOUT", 60*time.Second, func(c *Config) *time.Duration { return &c.HTTPIdleTimeout }, positive),
+
+		// Bearer token of /api/v1 (FR-29); empty turns authentication off.
+		secretKey(stringKey("API_TOKEN", "", func(c *Config) *string { return &c.APIToken }, emptyOr(minChars(minAPITokenChars))), nil),
 
 		secretKey(stringKey("DATABASE_URL", "", func(c *Config) *string { return &c.DatabaseURL }, required), redactDSN),
 		intKey("DB_MAX_CONNS", 10, func(c *Config) *int { return &c.DBMaxConns }, between(2, 100)),

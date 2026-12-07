@@ -1176,8 +1176,8 @@ of them before the affected task starts.
   - Config key `API_TOKEN` (empty or ≥ 32 chars, flagged `secret` so `Summary()` masks it). `app` passes it to
     `httpapi.Deps` and logs WARN `API authentication disabled` at startup when empty.
 - **Definition of done:**
-  - [ ] Tests: missing/wrong/right token; health and metrics open; token never appears in problem bodies or logs.
-  - [ ] 31-char token → config error (exit 2); WARN logged when empty; token absent from the startup summary; examples test passes.
+  - [x] Tests: missing/wrong/right token; health and metrics open; token never appears in problem bodies or logs.
+  - [x] 31-char token → config error (exit 2); WARN logged when empty; token absent from the startup summary; examples test passes.
 - **Verification:** `go test -race -cover ./internal/httpapi/... ./internal/config/... ./internal/app/...`
 - **Commit message:** `feat(httpapi): add bearer token authentication with API_TOKEN`
 

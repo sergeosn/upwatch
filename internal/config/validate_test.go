@@ -57,6 +57,14 @@ func TestValidateRules(t *testing.T) {
 		{"HTTP_ADDR empty port", func(c *Config) { c.HTTPAddr = "localhost:" }, []string{"HTTP_ADDR"}},
 		{"HTTP_ADDR empty", func(c *Config) { c.HTTPAddr = "" }, []string{"HTTP_ADDR"}},
 
+		// API_TOKEN: empty or at least 32 characters (FR-29 AC2).
+		{"API_TOKEN empty", func(c *Config) { c.APIToken = "" }, nil},
+		{"API_TOKEN 32 chars", func(c *Config) { c.APIToken = strings.Repeat("a", 32) }, nil},
+		{"API_TOKEN 64 chars", func(c *Config) { c.APIToken = strings.Repeat("f", 64) }, nil},
+		{"API_TOKEN 31 chars", func(c *Config) { c.APIToken = strings.Repeat("a", 31) }, []string{"API_TOKEN"}},
+		{"API_TOKEN 1 char", func(c *Config) { c.APIToken = "a" }, []string{"API_TOKEN"}},
+		{"API_TOKEN 32 runes", func(c *Config) { c.APIToken = strings.Repeat("é", 32) }, nil},
+
 		// DATABASE_URL: required.
 		{"DATABASE_URL set", func(c *Config) { c.DatabaseURL = "host=h" }, nil},
 		{"DATABASE_URL empty", func(c *Config) { c.DatabaseURL = "" }, []string{"DATABASE_URL"}},
@@ -516,6 +524,68 @@ func TestSummaryMasksTelegramToken(t *testing.T) {
 	if strings.Contains(err.Error(), token) {
 		t.Errorf("error %q echoes the bot token", err)
 	}
+}
+
+// FR-29 AC2 and NFR-9 (API token): a token shorter than 32 characters is a
+// configuration error (exit code 2 in the CLI) that does not echo the token;
+// a valid token is masked in the startup summary.
+func TestAPIToken(t *testing.T) {
+	t.Parallel()
+
+	// Built at run time so no literal looks like a credential (gosec G101).
+	short := strings.Repeat("s3cr", 7) + "et!"    // 31 characters
+	valid := strings.Repeat("v4lid-t0k", 4) + "!" // 37 characters
+	if len(short) != 31 || len(valid) < 32 {
+		t.Fatalf("test tokens have lengths %d and %d", len(short), len(valid))
+	}
+
+	t.Run("31 characters", func(t *testing.T) {
+		t.Parallel()
+		_, err := Load(LoadOptions{LookupEnv: envMap(map[string]string{
+			"UPWATCH_DATABASE_URL": testDSN, "UPWATCH_API_TOKEN": short,
+		})})
+		if got := issueKeys(t, err); !reflect.DeepEqual(got, []string{"API_TOKEN"}) {
+			t.Fatalf("issue keys = %v, want [API_TOKEN] (error: %v)", got, err)
+		}
+		if strings.Contains(err.Error(), short) {
+			t.Errorf("error %q echoes the API token", err)
+		}
+		if !strings.Contains(err.Error(), "at least 32 characters") {
+			t.Errorf("error %q does not name the constraint", err)
+		}
+	})
+
+	t.Run("valid token is masked", func(t *testing.T) {
+		t.Parallel()
+		cfg, err := Load(LoadOptions{LookupEnv: envMap(map[string]string{
+			"UPWATCH_DATABASE_URL": testDSN, "UPWATCH_API_TOKEN": valid,
+		})})
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.APIToken != valid {
+			t.Fatalf("APIToken = %q, want the env value", cfg.APIToken)
+		}
+		var buf bytes.Buffer
+		slog.New(slog.NewJSONHandler(&buf, nil)).LogAttrs(context.Background(), slog.LevelInfo, "starting", cfg.Summary()...)
+		if strings.Contains(buf.String(), valid) {
+			t.Errorf("log line contains the API token: %s", buf.String())
+		}
+		got := map[string]string{}
+		for _, a := range cfg.Summary() {
+			got[a.Key] = a.Value.String()
+		}
+		if got["api_token"] != redactedValue {
+			t.Errorf("api_token = %q, want %q", got["api_token"], redactedValue)
+		}
+	})
+
+	t.Run("default is empty", func(t *testing.T) {
+		t.Parallel()
+		if tok := Defaults().APIToken; tok != "" {
+			t.Errorf("default API_TOKEN = %q, want empty", tok)
+		}
+	})
 }
 
 // FR-23 AC2 through Load: exactly one Telegram setting in the environment is

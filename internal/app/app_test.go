@@ -322,11 +322,110 @@ func TestRunServesUntilCancelled(t *testing.T) {
 	assertNoSecret(t, nil, out)
 }
 
+// FR-29: with API_TOKEN set, /api/v1 needs the bearer token while the health
+// endpoints stay open; no WARN is logged and the token never reaches the logs
+// (NFR-9). With API_TOKEN empty, one WARN "API authentication disabled" is
+// logged (AC3).
+func TestRunAPIToken(t *testing.T) {
+	t.Parallel()
+	token := strings.Repeat("app-t0ken", 4) // 36 characters
+	for _, tt := range []struct {
+		name  string
+		token string
+	}{
+		{"set", token},
+		{"empty", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var logs syncBuffer
+			addrs := make(chan net.Addr, 1)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			cfg := testConfig()
+			cfg.APIToken = tt.token
+
+			errc := make(chan error, 1)
+			go func() {
+				errc <- Run(ctx, cfg, testInfo, WithLogWriter(&logs), withStore(newFakeStore()),
+					WithStartedHook(func(a net.Addr) { addrs <- a }))
+			}()
+			var base string
+			select {
+			case a := <-addrs:
+				base = "http://" + a.String()
+			case err := <-errc:
+				t.Fatalf("Run returned early: %v\n%s", err, logs.String())
+			case <-time.After(10 * time.Second):
+				t.Fatal("service did not start")
+			}
+
+			wantAPI := http.StatusOK
+			if tt.token != "" {
+				wantAPI = http.StatusUnauthorized
+			}
+			for path, want := range map[string]int{
+				"/healthz":      http.StatusOK,
+				"/readyz":       http.StatusOK,
+				"/metrics":      http.StatusOK,
+				"/api/v1/sites": wantAPI,
+			} {
+				if got := httpGet(t, base+path); got != want {
+					t.Errorf("GET %s = %d, want %d", path, got, want)
+				}
+			}
+			if tt.token != "" {
+				if got := httpGetAuth(t, base+"/api/v1/sites", "Bearer "+tt.token); got != http.StatusOK {
+					t.Errorf("GET /api/v1/sites with token = %d, want 200", got)
+				}
+			}
+
+			cancel()
+			select {
+			case err := <-errc:
+				if err != nil {
+					t.Fatalf("Run = %v, want nil", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("Run did not return after cancel")
+			}
+
+			out := logs.String()
+			warns := strings.Count(out, `"level":"WARN","msg":"API authentication disabled"`)
+			wantWarns := 0
+			if tt.token == "" {
+				wantWarns = 1
+			}
+			if warns != wantWarns {
+				t.Errorf("API authentication WARN lines = %d, want %d:\n%s", warns, wantWarns, out)
+			}
+			if tt.token != "" {
+				if strings.Contains(out, tt.token) {
+					t.Errorf("logs contain the API token:\n%s", out)
+				}
+				if !strings.Contains(out, `"api_token":"xxxxx"`) {
+					t.Errorf("startup summary lacks the masked api_token:\n%s", out)
+				}
+			}
+		})
+	}
+}
+
 func httpGet(t *testing.T, url string) int {
+	t.Helper()
+	return httpGetAuth(t, url, "")
+}
+
+// httpGetAuth sends GET url with the given Authorization header (none when
+// empty) and returns the status code.
+func httpGetAuth(t *testing.T, url, authorization string) int {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if authorization != "" {
+		req.Header.Set("Authorization", authorization)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

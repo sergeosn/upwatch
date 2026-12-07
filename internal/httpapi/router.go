@@ -40,6 +40,9 @@ type Deps struct {
 	// MetricsHandler serves GET /metrics (FR-28); app passes the registry's
 	// handler. When nil, the route is not registered.
 	MetricsHandler http.Handler
+	// APIToken is API_TOKEN: when non-empty, every /api/v1 request needs
+	// "Authorization: Bearer <APIToken>" (FR-29). Empty disables auth.
+	APIToken string
 }
 
 // api holds the dependencies shared by every handler.
@@ -60,8 +63,9 @@ type api struct {
 // New returns the HTTP handler of the API (SPEC §7).
 //
 // Every request passes through the FR-34 chain (request ID, panic recovery,
-// access log); requests that match a route also get the NFR-8 content-type
-// check and body limit.
+// access log), then bearer authentication of /api/v1 paths when
+// Deps.APIToken is set (FR-29); requests that match a route also get the
+// NFR-8 content-type check and body limit.
 //
 // Requests that match no route get JSON problems instead of the ServeMux's
 // plain-text defaults: 404 route_not_found, or 405 method_not_allowed with the
@@ -81,14 +85,14 @@ func New(d Deps) http.Handler {
 	}
 	mux := http.NewServeMux()
 	a.routes(mux)
-	return a.withMiddleware(a.withJSONFallback(mux))
+	return a.withMiddleware(a.withAuth(d.APIToken, a.withJSONFallback(mux)))
 }
 
 // routes registers every endpoint on mux. An endpoint whose dependency is
 // missing is left out rather than registered to fail at request time.
 // The health endpoints are always present: /readyz answers 503 on its own
 // when its dependencies are missing. Like them, /metrics needs no
-// authentication (FR-27 AC3).
+// authentication (FR-27 AC3): withAuth checks only /api/v1 paths.
 func (a *api) routes(mux *http.ServeMux) {
 	a.healthRoutes(mux)
 	if a.metricsHandler != nil {

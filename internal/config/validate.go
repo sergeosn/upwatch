@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Validate checks every per-key rule of the registry and the cross-key rules of
@@ -217,6 +218,16 @@ func validChannelName(name string) bool {
 		}
 	}
 	return true
+}
+
+// minChars accepts strings of at least n characters (runes).
+func minChars(n int) rule[string] {
+	return func(s string) error {
+		if utf8.RuneCountInString(s) < n {
+			return fmt.Errorf("must be at least %d characters", n)
+		}
+		return nil
+	}
 }
 
 func positive(d time.Duration) error {

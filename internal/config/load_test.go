@@ -122,8 +122,9 @@ func TestRegistryCoversEveryFieldOnce(t *testing.T) {
 
 	// Each key must write a distinct field: setting every key from a zero
 	// Config must leave no field at its zero value (all defaults are non-zero
-	// except DATABASE_URL, SSRF_ALLOW_PRIVATE and the Telegram token and chat,
-	// which are set explicitly here through their keys' setters).
+	// except DATABASE_URL, API_TOKEN, SSRF_ALLOW_PRIVATE and the Telegram
+	// token and chat, which are set explicitly here through their keys'
+	// setters).
 	var c Config
 	for _, k := range keys {
 		k.setDefault(&c)
@@ -136,7 +137,7 @@ func TestRegistryCoversEveryFieldOnce(t *testing.T) {
 			if err := k.set(&c, "true"); err != nil {
 				t.Fatal(err)
 			}
-		case "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID":
+		case "API_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID":
 			if err := k.set(&c, "x"); err != nil {
 				t.Fatal(err)
 			}

@@ -72,6 +72,10 @@ func Run(ctx context.Context, cfg config.Config, info BuildInfo, opts ...Option)
 		logger.WarnContext(ctx, "SSRF guard disabled: checks may connect to internal addresses; use only in development and tests",
 			slog.String("key", "SSRF_ALLOW_PRIVATE"))
 	}
+	if cfg.APIToken == "" {
+		// FR-29 AC3: one WARN at startup when the API is open.
+		logger.WarnContext(ctx, "API authentication disabled", slog.String("key", "API_TOKEN"))
+	}
 
 	// Step 3: connect, retrying until DB_CONNECT_TIMEOUT.
 	st, err := o.connect(ctx, cfg, logger, o.clock)
@@ -292,7 +296,8 @@ func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st s
 			Requests: m.HTTPRequestsTotal,
 			Duration: m.HTTPRequestDuration,
 		},
-		MetricsHandler: m.Handler(), // FR-28
+		MetricsHandler: m.Handler(),  // FR-28
+		APIToken:       cfg.APIToken, // FR-29
 	})
 	if len(o.routes) > 0 {
 		mux := http.NewServeMux()

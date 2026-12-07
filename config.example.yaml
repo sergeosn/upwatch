@@ -10,6 +10,13 @@ http_read_timeout: 10s
 http_write_timeout: 30s
 http_idle_timeout: 60s
 
+# API authentication (FR-29): when set (at least 32 characters), every
+# /api/v1 request needs "Authorization: Bearer <api_token>". Empty turns
+# authentication off and logs a WARN at startup. /healthz, /readyz and
+# /metrics never need it. Prefer setting it with UPWATCH_API_TOKEN so the
+# token stays out of this file.
+api_token: ""
+
 # Database. database_url is required and has no default; prefer setting it
 # with UPWATCH_DATABASE_URL so the password stays out of this file.
 database_url: postgres://upwatch:upwatch@postgres:5432/upwatch?sslmode=disable
