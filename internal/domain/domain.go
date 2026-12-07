@@ -108,6 +108,15 @@ type NewSite struct {
 	Enabled         bool
 }
 
+// SiteUpdate holds the validated fields of a partial site update (FR-6).
+// A nil field is left unchanged; an update with every field nil changes nothing.
+type SiteUpdate struct {
+	Name            *string
+	IntervalSeconds *int
+	TimeoutSeconds  *int
+	Enabled         *bool
+}
+
 // SiteFilter narrows a site listing. A nil field means "no filter".
 type SiteFilter struct {
 	Status  *Status

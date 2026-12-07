@@ -136,6 +136,113 @@ func (s *Store) ListSites(ctx context.Context, f domain.SiteFilter, p domain.Pag
 	return sites, nil
 }
 
+// UpdateSite applies the non-nil fields of u to the site with the given id in
+// one transaction that holds the site row lock (SELECT … FOR UPDATE), and
+// returns the resulting site with its newest check. A missing site yields
+// domain.ErrNotFound.
+//
+//   - An update with every field nil changes nothing, updated_at included
+//     (FR-6 AC3). Otherwise updated_at = now.
+//   - A changed interval sets next_check_at = min(next_check_at, now + new
+//     interval) (FR-6 AC4).
+//   - Pausing an enabled site closes its open incident with resolved_at = now
+//     and close_reason = "paused", and resets status to "unknown", both
+//     counters to 0, streak_started_at to NULL and flapping to false (FR-7 AC1).
+//     No notification is written.
+//   - Resuming a disabled site sets next_check_at = now (FR-7 AC3).
+//
+// Field values are validated by the caller; a value the schema rejects rolls
+// the whole update back and is returned as an error.
+func (s *Store) UpdateSite(ctx context.Context, id int64, u domain.SiteUpdate, now time.Time) (domain.Site, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return domain.Site{}, fmt.Errorf("update site %d: begin: %w", id, err)
+	}
+	defer func() {
+		// After a successful commit Rollback is a no-op returning ErrTxClosed.
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+	}()
+
+	cur, found, err := lockSite(ctx, tx, id)
+	if err != nil {
+		return domain.Site{}, fmt.Errorf("update site %d: %w", id, err)
+	}
+	if !found {
+		return domain.Site{}, fmt.Errorf("update site %d: %w", id, domain.ErrNotFound)
+	}
+
+	if !isEmptyUpdate(u) {
+		next := applySiteUpdate(cur, u, now)
+		if cur.Enabled && !next.Enabled {
+			if err := closeOpenIncident(ctx, tx, id, now, domain.CloseReasonPaused); err != nil {
+				return domain.Site{}, fmt.Errorf("update site %d: %w", id, err)
+			}
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE sites
+			 SET name = $2, interval_seconds = $3, timeout_seconds = $4, enabled = $5,
+			     status = $6, consecutive_failures = $7, consecutive_successes = $8,
+			     streak_started_at = $9, flapping = $10, next_check_at = $11, updated_at = $12
+			 WHERE id = $1`,
+			id, next.Name, next.IntervalSeconds, next.TimeoutSeconds, next.Enabled,
+			string(next.Status), next.ConsecutiveFailures, next.ConsecutiveSuccesses,
+			next.StreakStartedAt, next.Flapping, next.NextCheckAt, next.UpdatedAt); err != nil {
+			return domain.Site{}, fmt.Errorf("update site %d: %w", id, err)
+		}
+	}
+
+	rows, err := tx.Query(ctx, siteWithLastCheck+` WHERE s.id = $1`, id)
+	if err != nil {
+		return domain.Site{}, fmt.Errorf("update site %d: read back: %w", id, err)
+	}
+	site, err := pgx.CollectExactlyOneRow(rows, scanSiteWithLastCheck)
+	if err != nil {
+		return domain.Site{}, fmt.Errorf("update site %d: read back: %w", id, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Site{}, fmt.Errorf("update site %d: commit: %w", id, err)
+	}
+	return site, nil
+}
+
+// isEmptyUpdate reports whether u changes no field (FR-6 AC3).
+func isEmptyUpdate(u domain.SiteUpdate) bool {
+	return u.Name == nil && u.IntervalSeconds == nil && u.TimeoutSeconds == nil && u.Enabled == nil
+}
+
+// applySiteUpdate returns cur with the fields of the non-empty update u
+// applied and the pause/resume and next_check_at rules of UpdateSite.
+func applySiteUpdate(cur domain.Site, u domain.SiteUpdate, now time.Time) domain.Site {
+	next := cur
+	next.UpdatedAt = now
+	if u.Name != nil {
+		next.Name = *u.Name
+	}
+	if u.TimeoutSeconds != nil {
+		next.TimeoutSeconds = *u.TimeoutSeconds
+	}
+	if u.IntervalSeconds != nil && *u.IntervalSeconds != cur.IntervalSeconds {
+		next.IntervalSeconds = *u.IntervalSeconds
+		if due := now.Add(time.Duration(next.IntervalSeconds) * time.Second); due.Before(next.NextCheckAt) {
+			next.NextCheckAt = due
+		}
+	}
+	if u.Enabled != nil {
+		next.Enabled = *u.Enabled
+		switch {
+		case cur.Enabled && !next.Enabled: // pause (FR-7 AC1)
+			next.Status = domain.StatusUnknown
+			next.ConsecutiveFailures = 0
+			next.ConsecutiveSuccesses = 0
+			next.StreakStartedAt = nil
+			next.Flapping = false
+		case !cur.Enabled && next.Enabled: // resume (FR-7 AC3)
+			next.NextCheckAt = now
+		}
+	}
+	return next
+}
+
 // siteDest returns scan destinations for siteColumns. The status column is
 // scanned into *status and must be copied into site.Status by the caller.
 func siteDest(site *domain.Site, status *string) []any {

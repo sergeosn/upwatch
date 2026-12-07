@@ -795,7 +795,7 @@ of them before the affected task starts.
   true→false → close open incident (`resolved_at = now`, `close_reason = 'paused'`), reset status/counters/streak/
   flapping, no notification; false→true → `next_check_at = now`. Missing → `ErrNotFound`.
 - **Definition of done:**
-  - [ ] Integration tests for FR-6 AC3/AC4 and FR-7 AC1/AC3, including the paused incident.
+  - [x] Integration tests for FR-6 AC3/AC4 and FR-7 AC1/AC3, including the paused incident.
 - **Verification:** `go test -race -tags integration -run Update ./internal/storage/postgres/...`
 - **Commit message:** `feat(storage): update sites with pause and resume semantics`
 

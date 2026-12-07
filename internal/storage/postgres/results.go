@@ -145,11 +145,8 @@ func updateSiteState(ctx context.Context, tx pgx.Tx, r domain.CheckResult, next 
 // first the close, so a site never has two open incidents within the transaction.
 func applyIncident(ctx context.Context, tx pgx.Tx, siteID int64, d monitor.Decision) error {
 	if d.CloseIncident != nil {
-		if _, err := tx.Exec(ctx,
-			`UPDATE incidents SET resolved_at = $2, close_reason = $3
-			 WHERE site_id = $1 AND resolved_at IS NULL`,
-			siteID, *d.CloseIncident, domain.CloseReasonRecovered); err != nil {
-			return fmt.Errorf("close incident: %w", err)
+		if err := closeOpenIncident(ctx, tx, siteID, *d.CloseIncident, domain.CloseReasonRecovered); err != nil {
+			return err
 		}
 	}
 	if d.OpenIncident != nil {
@@ -158,6 +155,18 @@ func applyIncident(ctx context.Context, tx pgx.Tx, siteID int64, d monitor.Decis
 			siteID, d.OpenIncident.StartedAt, d.OpenIncident.Cause); err != nil {
 			return fmt.Errorf("open incident: %w", err)
 		}
+	}
+	return nil
+}
+
+// closeOpenIncident resolves the site's open incident, if any, at the given
+// time with the given close reason.
+func closeOpenIncident(ctx context.Context, tx pgx.Tx, siteID int64, at time.Time, reason string) error {
+	if _, err := tx.Exec(ctx,
+		`UPDATE incidents SET resolved_at = $2, close_reason = $3
+		 WHERE site_id = $1 AND resolved_at IS NULL`,
+		siteID, at, reason); err != nil {
+		return fmt.Errorf("close incident: %w", err)
 	}
 	return nil
 }
