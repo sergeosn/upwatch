@@ -429,8 +429,8 @@ of them before the affected task starts.
   `response_time_ms`, `error_kind`), INFO on transition (`site_id`, `from`, `to`), DEBUG "result discarded" when
   `applied=false`, ERROR when the store fails (error returned).
 - **Definition of done:**
-  - [ ] Fake store tests: closure receives the stored site and yields the expected decision; transition logged at INFO; discard path; error path logs ERROR.
-  - [ ] Package coverage stays ≥ 95 %.
+  - [x] Fake store tests: closure receives the stored site and yields the expected decision; transition logged at INFO; discard path; error path logs ERROR.
+  - [x] Package coverage stays ≥ 95 %.
 - **Verification:** `go test -race -cover ./internal/monitor/...`
 - **Commit message:** `feat(monitor): add result processor that evaluates and persists checks`
 
