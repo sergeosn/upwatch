@@ -42,16 +42,61 @@ LEFT JOIN LATERAL (
 	LIMIT 1
 ) c ON true`
 
+// siteLimitLockKey is the pg_advisory_xact_lock key that serializes the
+// count-then-insert of CreateSite when a site limit is set (FR-9, PLAN R-3).
+// Any constant works as long as nothing else in the schema uses it.
+const siteLimitLockKey int64 = 0x7570_7761_7463_6801 // "upwatch" + 0x01
+
 // CreateSite stores a new site with status "unknown", zero counters and
 // next_check_at = created_at = updated_at = now (FR-1 AC3). A site with the
 // same URL yields domain.ErrAlreadyExists (FR-1 AC4).
 //
-// maxSites <= 0 means "no limit". The FR-9 limit itself is enforced from
-// Stage 2 on (PLAN S-8); until then the parameter is accepted but not checked.
+// maxSites <= 0 means "no limit". Otherwise the insert runs in a transaction
+// that first takes a transaction-scoped advisory lock, so concurrent creates
+// count and insert one at a time, and yields domain.ErrLimitReached when
+// maxSites sites already exist (FR-9).
 func (s *Store) CreateSite(ctx context.Context, n domain.NewSite, maxSites int, now time.Time) (domain.Site, error) {
-	_ = maxSites // FR-9 enforcement arrives in Stage 2 (PLAN S-8).
+	if maxSites <= 0 {
+		return insertSite(ctx, s.pool, n, now)
+	}
 
-	row := s.pool.QueryRow(ctx,
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return domain.Site{}, fmt.Errorf("create site: begin: %w", err)
+	}
+	defer func() {
+		// After a successful commit Rollback is a no-op returning ErrTxClosed.
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+	}()
+
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, siteLimitLockKey); err != nil {
+		return domain.Site{}, fmt.Errorf("create site: lock: %w", err)
+	}
+	var count int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM sites`).Scan(&count); err != nil {
+		return domain.Site{}, fmt.Errorf("create site: count: %w", err)
+	}
+	if count >= maxSites {
+		return domain.Site{}, fmt.Errorf("create site: %d of %d sites exist: %w", count, maxSites, domain.ErrLimitReached)
+	}
+	site, err := insertSite(ctx, tx, n, now)
+	if err != nil {
+		return domain.Site{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Site{}, fmt.Errorf("create site: commit: %w", err)
+	}
+	return site, nil
+}
+
+// queryRower is the part of *pgxpool.Pool and pgx.Tx that insertSite uses.
+type queryRower interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// insertSite inserts n as described by CreateSite, without the site limit.
+func insertSite(ctx context.Context, q queryRower, n domain.NewSite, now time.Time) (domain.Site, error) {
+	row := q.QueryRow(ctx,
 		`INSERT INTO sites AS s (name, url, interval_seconds, timeout_seconds, enabled,
 		                         next_check_at, created_at, updated_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $6, $6)
@@ -71,6 +116,21 @@ func (s *Store) CreateSite(ctx context.Context, n domain.NewSite, maxSites int, 
 	site.Status = domain.Status(status)
 	normalizeSiteTimes(&site)
 	return site, nil
+}
+
+// DeleteSite removes the site with the given id; the schema's ON DELETE
+// CASCADE removes its checks and incidents (FR-8). A missing site yields
+// domain.ErrNotFound.
+func (s *Store) DeleteSite(ctx context.Context, id int64) error {
+	var deleted int64
+	err := s.pool.QueryRow(ctx, `DELETE FROM sites WHERE id = $1 RETURNING id`, id).Scan(&deleted)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return fmt.Errorf("delete site %d: %w", id, domain.ErrNotFound)
+	case err != nil:
+		return fmt.Errorf("delete site %d: %w", id, err)
+	}
+	return nil
 }
 
 // GetSite returns the site with the given id together with its newest check

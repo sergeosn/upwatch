@@ -38,6 +38,8 @@ type Config struct {
 	SchedulerTick time.Duration // SCHEDULER_TICK
 	WorkerCount   int           // WORKER_COUNT
 
+	MaxSites int // MAX_SITES
+
 	DefaultInterval time.Duration // DEFAULT_INTERVAL
 	MinInterval     time.Duration // MIN_INTERVAL
 	MaxInterval     time.Duration // MAX_INTERVAL
@@ -195,6 +197,7 @@ func registry() []key {
 
 		durationKey("SCHEDULER_TICK", time.Second, func(c *Config) *time.Duration { return &c.SchedulerTick }, between(100*time.Millisecond, 10*time.Second)),
 		intKey("WORKER_COUNT", 50, func(c *Config) *int { return &c.WorkerCount }, between(1, 500)),
+		intKey("MAX_SITES", 1000, func(c *Config) *int { return &c.MaxSites }, between(1, 100000)),
 
 		// Interval and timeout ranges that involve another key are cross-key
 		// rules (see crossKeyRules); only single-key constraints live here.

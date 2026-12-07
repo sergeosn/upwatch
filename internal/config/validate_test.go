@@ -90,6 +90,11 @@ func TestValidateRules(t *testing.T) {
 		{"WORKER_COUNT max", func(c *Config) { c.WorkerCount = 500 }, nil},
 		{"WORKER_COUNT below", func(c *Config) { c.WorkerCount = 0 }, []string{"WORKER_COUNT"}},
 		{"WORKER_COUNT above", func(c *Config) { c.WorkerCount = 501 }, []string{"WORKER_COUNT"}},
+		// MAX_SITES: 1–100000.
+		{"MAX_SITES min", func(c *Config) { c.MaxSites = 1 }, nil},
+		{"MAX_SITES max", func(c *Config) { c.MaxSites = 100000 }, nil},
+		{"MAX_SITES below", func(c *Config) { c.MaxSites = 0 }, []string{"MAX_SITES"}},
+		{"MAX_SITES above", func(c *Config) { c.MaxSites = 100001 }, []string{"MAX_SITES"}},
 
 		// MIN_INTERVAL: whole seconds, >= 1s.
 		{"MIN_INTERVAL 1s", func(c *Config) { c.MinInterval, c.DefaultTimeout, c.CheckRetries = time.Second, time.Second, 0 }, nil},

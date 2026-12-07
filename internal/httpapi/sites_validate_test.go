@@ -22,6 +22,7 @@ var testLimits = Limits{
 	MaxInterval:     time.Hour,
 	DefaultTimeout:  10 * time.Second,
 	MaxTimeout:      30 * time.Second,
+	MaxSites:        1000,
 }
 
 func ptr[T any](v T) *T { return &v }

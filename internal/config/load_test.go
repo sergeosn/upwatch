@@ -70,6 +70,7 @@ func TestDefaults(t *testing.T) {
 		LogFormat:             "json",
 		SchedulerTick:         time.Second,
 		WorkerCount:           50,
+		MaxSites:              1000,
 		DefaultInterval:       60 * time.Second,
 		MinInterval:           30 * time.Second,
 		MaxInterval:           time.Hour,

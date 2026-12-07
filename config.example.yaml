@@ -25,6 +25,9 @@ log_format: json
 scheduler_tick: 1s
 worker_count: 50
 
+# Maximum number of sites (1-100000)
+max_sites: 1000
+
 # Per-site interval and timeout limits (whole seconds)
 default_interval: 60s
 min_interval: 30s

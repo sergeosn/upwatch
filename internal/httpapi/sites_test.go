@@ -34,12 +34,14 @@ type fakeSites struct {
 	get    func(int64) (domain.Site, error)
 	list   func(domain.SiteFilter, domain.Page) ([]domain.Site, error)
 	update func(int64, domain.SiteUpdate) (domain.Site, error)
+	del    func(int64) error
 
 	mu          sync.Mutex
 	createCalls []createCall
 	listCalls   []listCall
 	getCalls    []int64
 	updateCalls []updateCall
+	deleteCalls []int64
 }
 
 type updateCall struct {
@@ -97,6 +99,16 @@ func (f *fakeSites) UpdateSite(_ context.Context, id int64, u domain.SiteUpdate,
 		return domain.Site{}, errors.New("unexpected UpdateSite call")
 	}
 	return f.update(id, u)
+}
+
+func (f *fakeSites) DeleteSite(_ context.Context, id int64) error {
+	f.mu.Lock()
+	f.deleteCalls = append(f.deleteCalls, id)
+	f.mu.Unlock()
+	if f.del == nil {
+		return errors.New("unexpected DeleteSite call")
+	}
+	return f.del(id)
 }
 
 // errNoSuchHost is the fake resolver's answer for a host it does not know.
@@ -274,8 +286,8 @@ func TestCreateSiteSuccess(t *testing.T) {
 	if c.site != wantSite {
 		t.Errorf("CreateSite site = %+v, want %+v", c.site, wantSite)
 	}
-	if c.maxSites != 0 {
-		t.Errorf("CreateSite maxSites = %d, want 0 (no limit, PLAN S-8)", c.maxSites)
+	if c.maxSites != testLimits.MaxSites {
+		t.Errorf("CreateSite maxSites = %d, want MAX_SITES %d", c.maxSites, testLimits.MaxSites)
 	}
 	if !c.now.Equal(testNow) {
 		t.Errorf("CreateSite now = %v, want clock time %v", c.now, testNow)
@@ -301,6 +313,11 @@ func TestCreateSiteErrors(t *testing.T) {
 			name: "wrapped duplicate URL", body: `{"url":"https://example.com"}`,
 			createErr:  fmt.Errorf("insert site: %w", domain.ErrAlreadyExists),
 			wantStatus: http.StatusConflict, wantCode: CodeSiteAlreadyExists, wantRepo: true,
+		},
+		{
+			name: "site limit reached", body: `{"url":"https://example.com"}`,
+			createErr:  fmt.Errorf("create site: %w", domain.ErrLimitReached),
+			wantStatus: http.StatusConflict, wantCode: CodeSiteLimitReached, wantRepo: true,
 		},
 		{
 			name: "validation failure", body: `{"url":"ftp://example.com","interval_seconds":5}`,
@@ -893,6 +910,70 @@ func TestListSitesRepositoryFailure(t *testing.T) {
 	repo := &fakeSites{list: func(domain.SiteFilter, domain.Page) ([]domain.Site, error) { return nil, errDB }}
 	var logs bytes.Buffer
 	rec := serve(newSitesHandler(repo, &logs), http.MethodGet, "/api/v1/sites", "")
+	assertInternalError(t, rec, &logs)
+}
+
+// FR-8 AC1: DELETE answers 204 with an empty body, and 404 site_not_found
+// once the site is gone.
+func TestDeleteSite(t *testing.T) {
+	t.Parallel()
+	var (
+		mu      sync.Mutex
+		deleted = map[int64]bool{}
+	)
+	repo := &fakeSites{del: func(id int64) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if id != 7 || deleted[id] {
+			return fmt.Errorf("delete site %d: %w", id, domain.ErrNotFound)
+		}
+		deleted[id] = true
+		return nil
+	}}
+	h := newSitesHandler(repo, &bytes.Buffer{})
+
+	rec := serve(h, http.MethodDelete, "/api/v1/sites/7", "")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("first DELETE status = %d, want 204 (body %s)", rec.Code, rec.Body.String())
+	}
+	if rec.Body.Len() != 0 {
+		t.Errorf("first DELETE body = %q, want empty", rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "" {
+		t.Errorf("first DELETE Content-Type = %q, want none", ct)
+	}
+
+	rec = serve(h, http.MethodDelete, "/api/v1/sites/7", "")
+	m := assertProblem(t, rec, http.StatusNotFound, CodeSiteNotFound)
+	if m["detail"] != "Site 7 does not exist." {
+		t.Errorf("detail = %v, want %q", m["detail"], "Site 7 does not exist.")
+	}
+	if got := repo.deleteCalls; len(got) != 2 || got[0] != 7 || got[1] != 7 {
+		t.Errorf("DeleteSite calls = %v, want [7 7]", got)
+	}
+}
+
+// FR-5 AC1 rules for the path id apply to DELETE; the repository is not reached.
+func TestDeleteSiteInvalidID(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"abc", "0", "-1", "1.5", "99999999999999999999"} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			repo := &fakeSites{}
+			rec := serve(newSitesHandler(repo, &bytes.Buffer{}), http.MethodDelete, "/api/v1/sites/"+id, "")
+			assertProblem(t, rec, http.StatusBadRequest, CodeInvalidPathParam)
+			if len(repo.deleteCalls) != 0 {
+				t.Errorf("DeleteSite called for id %q", id)
+			}
+		})
+	}
+}
+
+func TestDeleteSiteRepositoryFailure(t *testing.T) {
+	t.Parallel()
+	repo := &fakeSites{del: func(int64) error { return errDB }}
+	var logs bytes.Buffer
+	rec := serve(newSitesHandler(repo, &logs), http.MethodDelete, "/api/v1/sites/3", "")
 	assertInternalError(t, rec, &logs)
 }
 

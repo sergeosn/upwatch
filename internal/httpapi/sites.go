@@ -15,11 +15,9 @@ import (
 // SiteRepository stores sites (SPEC §5.2). Repository errors are
 // domain.ErrNotFound, domain.ErrAlreadyExists and domain.ErrLimitReached,
 // matched with errors.Is.
-//
-// Only the methods the registered handlers call are declared so far;
-// DeleteSite joins with its handler (T-40).
 type SiteRepository interface {
-	// CreateSite stores s. maxSites <= 0 means "no limit" (PLAN S-8).
+	// CreateSite stores s. It returns domain.ErrLimitReached when maxSites
+	// sites already exist; maxSites <= 0 means "no limit" (FR-9).
 	CreateSite(ctx context.Context, s domain.NewSite, maxSites int, now time.Time) (domain.Site, error)
 	// GetSite returns the site with its newest check as LastCheck.
 	GetSite(ctx context.Context, id int64) (domain.Site, error)
@@ -29,6 +27,8 @@ type SiteRepository interface {
 	// UpdateSite applies the non-nil fields of u and returns the resulting
 	// site with its LastCheck; an empty u changes nothing (FR-6, FR-7).
 	UpdateSite(ctx context.Context, id int64, u domain.SiteUpdate, now time.Time) (domain.Site, error)
+	// DeleteSite removes the site together with its checks and incidents (FR-8).
+	DeleteSite(ctx context.Context, id int64) error
 }
 
 // sitesPath is the collection path; Location headers point below it.
@@ -45,6 +45,7 @@ func (a *api) siteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+sitesPath, a.listSites)
 	mux.HandleFunc("GET "+sitesPath+"/{id}", a.getSite)
 	mux.HandleFunc("PATCH "+sitesPath+"/{id}", a.patchSite)
+	mux.HandleFunc("DELETE "+sitesPath+"/{id}", a.deleteSite)
 }
 
 // createSite handles POST /api/v1/sites (FR-1).
@@ -59,9 +60,12 @@ func (a *api) createSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// maxSites is 0 (no limit) until MAX_SITES arrives (PLAN S-8, T-48).
-	site, err := a.sites.CreateSite(r.Context(), ns, 0, a.clock.Now())
+	site, err := a.sites.CreateSite(r.Context(), ns, a.limits.MaxSites, a.clock.Now())
 	switch {
+	case errors.Is(err, domain.ErrLimitReached):
+		a.writeProblem(w, r, newProblem(http.StatusConflict, CodeSiteLimitReached,
+			fmt.Sprintf("The limit of %d sites is reached.", a.limits.MaxSites)))
+		return
 	case errors.Is(err, domain.ErrAlreadyExists):
 		a.writeProblem(w, r, newProblem(http.StatusConflict, CodeSiteAlreadyExists,
 			fmt.Sprintf("A site with URL %s already exists.", ns.URL)))
@@ -147,6 +151,25 @@ func (a *api) getSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.writeJSON(w, r, http.StatusOK, newSiteView(&site))
+}
+
+// deleteSite handles DELETE /api/v1/sites/{id} (FR-8): 204 with an empty body.
+func (a *api) deleteSite(w http.ResponseWriter, r *http.Request) {
+	id, p := parseID(r.PathValue("id"))
+	if p != nil {
+		a.writeProblem(w, r, *p)
+		return
+	}
+	err := a.sites.DeleteSite(r.Context(), id)
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		a.writeProblem(w, r, siteNotFound(id))
+		return
+	case err != nil:
+		a.internalError(w, r, "deleting site failed", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // siteNotFound is the 404 site_not_found problem for id.

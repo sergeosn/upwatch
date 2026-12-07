@@ -827,10 +827,10 @@ of them before the affected task starts.
     `Limits.MaxSites` to `CreateSite` and maps `ErrLimitReached` → `409 site_limit_reached`.
   - Config key `MAX_SITES` (1–100000, default 1000); `app` puts it into `httpapi.Limits.MaxSites`.
 - **Definition of done:**
-  - [ ] FR-8 AC2: counts of `checks` and `incidents` for the site are 0 after delete (notifications added in T-51).
-  - [ ] FR-9: creating site `max+1` → `ErrLimitReached`; 10 concurrent creates with `max=5` create exactly 5.
-  - [ ] Handler tests: 204 then 404 on the second call; 409 `site_limit_reached` from a fake repository.
-  - [ ] Validation test for `MAX_SITES`; examples test passes; app passes the value (covered by the e2e check in T-44).
+  - [x] FR-8 AC2: counts of `checks` and `incidents` for the site are 0 after delete (notifications added in T-51).
+  - [x] FR-9: creating site `max+1` → `ErrLimitReached`; 10 concurrent creates with `max=5` create exactly 5.
+  - [x] Handler tests: 204 then 404 on the second call; 409 `site_limit_reached` from a fake repository.
+  - [x] Validation test for `MAX_SITES`; examples test passes; app passes the value (covered by the e2e check in T-44).
 - **Verification:** `go test -race -tags integration -run 'Delete|Limit' ./internal/storage/postgres/...`; `go test -race -cover ./internal/httpapi/... ./internal/config/...`; `make test-integration`
 - **Commit message:** `feat(httpapi): delete sites and enforce the MAX_SITES limit`
 

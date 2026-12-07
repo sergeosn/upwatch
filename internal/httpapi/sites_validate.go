@@ -39,6 +39,8 @@ type Limits struct {
 	// Retries and RetryDelay feed the budget rule (FR-12).
 	Retries    int           // CHECK_RETRIES
 	RetryDelay time.Duration // CHECK_RETRY_DELAY
+	// MaxSites is MAX_SITES, passed to CreateSite (FR-9); <= 0 means no limit.
+	MaxSites int
 }
 
 // Resolver resolves host names for the registration-time SSRF check (SPEC
