@@ -135,3 +135,22 @@ type Cursor struct {
 	ID int64
 	T  time.Time
 }
+
+// UptimeStats is the uptime report of one site over a range [from, to)
+// (FR-25, SPEC §7.4.7). Nullable values are pointers.
+type UptimeStats struct {
+	TotalChecks      int64
+	SuccessfulChecks int64
+	FailedChecks     int64
+	// UptimePercent is round(100 × successful / total, 3); nil without checks.
+	UptimePercent *float64
+	// AvgResponseTimeMS and P95ResponseTimeMS cover successful checks only,
+	// rounded to integers; nil without successful checks (FR-25 AC4).
+	AvgResponseTimeMS *int64
+	P95ResponseTimeMS *int64
+	// IncidentCount is the number of incidents overlapping the range.
+	IncidentCount int64
+	// DowntimeSeconds is the total overlap of those incidents with the range,
+	// open incidents ending at min(now, to), rounded down (FR-25 AC3).
+	DowntimeSeconds int64
+}

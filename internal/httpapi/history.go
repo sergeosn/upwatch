@@ -11,8 +11,7 @@ import (
 )
 
 // HistoryRepository reads the check and incident history of a site
-// (SPEC §5.2). A missing site yields domain.ErrNotFound. Uptime joins the
-// interface with the uptime report (FR-25).
+// and its uptime report (SPEC §5.2). A missing site yields domain.ErrNotFound.
 type HistoryRepository interface {
 	// ListChecks returns up to p.Limit checks with checked_at in [from, to),
 	// ordered checked_at DESC, id DESC, starting after p.After (FR-24).
@@ -21,6 +20,9 @@ type HistoryRepository interface {
 	// id DESC, starting after p.After; open filters on resolved_at being
 	// null (true) or not (false), nil lists all (FR-26).
 	ListIncidents(ctx context.Context, siteID int64, open *bool, p domain.Page) ([]domain.Incident, error)
+	// Uptime returns the uptime report over [from, to); open incidents end
+	// at min(now, to) (FR-25).
+	Uptime(ctx context.Context, siteID int64, from, to time.Time, now time.Time) (domain.UptimeStats, error)
 }
 
 // defaultChecksRange is the length of the check history range when "from"
@@ -31,6 +33,7 @@ const defaultChecksRange = 24 * time.Hour
 func (a *api) historyRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+sitesPath+"/{id}/checks", a.listChecks)
 	mux.HandleFunc("GET "+sitesPath+"/{id}/incidents", a.listIncidents)
+	mux.HandleFunc("GET "+sitesPath+"/{id}/uptime", a.uptime)
 }
 
 // listChecks handles GET /api/v1/sites/{id}/checks (FR-24).

@@ -96,6 +96,10 @@ func (f *fakeStore) ListIncidents(context.Context, int64, *bool, domain.Page) ([
 	return nil, domain.ErrNotFound
 }
 
+func (f *fakeStore) Uptime(context.Context, int64, time.Time, time.Time, time.Time) (domain.UptimeStats, error) {
+	return domain.UptimeStats{}, domain.ErrNotFound
+}
+
 func (f *fakeStore) Ping(context.Context) error { return nil }
 func (f *fakeStore) Close()                     { f.closed.Store(true) }
 

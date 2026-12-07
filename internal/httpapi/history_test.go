@@ -22,10 +22,17 @@ import (
 type fakeHistory struct {
 	checks    func(siteID int64, from, to time.Time, p domain.Page) ([]domain.Check, error)
 	incidents func(siteID int64, open *bool, p domain.Page) ([]domain.Incident, error)
+	uptime    func(siteID int64, from, to, now time.Time) (domain.UptimeStats, error)
 
 	mu            sync.Mutex
 	checkCalls    []checksCall
 	incidentCalls []incidentsCall
+	uptimeCalls   []uptimeCall
+}
+
+type uptimeCall struct {
+	siteID        int64
+	from, to, now time.Time
 }
 
 type checksCall struct {
@@ -60,10 +67,22 @@ func (f *fakeHistory) ListIncidents(_ context.Context, siteID int64, open *bool,
 	return f.incidents(siteID, open, p)
 }
 
+func (f *fakeHistory) Uptime(_ context.Context, siteID int64, from, to, now time.Time) (domain.UptimeStats, error) {
+	f.mu.Lock()
+	f.uptimeCalls = append(f.uptimeCalls, uptimeCall{siteID: siteID, from: from, to: to, now: now})
+	f.mu.Unlock()
+	if f.uptime == nil {
+		return domain.UptimeStats{}, errors.New("unexpected Uptime call")
+	}
+	return f.uptime(siteID, from, to, now)
+}
+
+// calls returns the number of ListChecks + Uptime calls and of ListIncidents
+// calls.
 func (f *fakeHistory) calls() (int, int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.checkCalls), len(f.incidentCalls)
+	return len(f.checkCalls) + len(f.uptimeCalls), len(f.incidentCalls)
 }
 
 // newHistoryHandler returns the API handler with only the history endpoints
@@ -468,17 +487,20 @@ func TestListIncidentsQueryErrors(t *testing.T) {
 
 // --- shared -----------------------------------------------------------------
 
-// Both endpoints: invalid id → 400 invalid_path_param, missing site → 404
+// Every history endpoint: invalid id → 400 invalid_path_param, missing site → 404
 // site_not_found, repository failure → 500 without leaking it.
 func TestHistoryErrors(t *testing.T) {
 	t.Parallel()
-	for _, path := range []string{"checks", "incidents"} {
+	for _, path := range []string{"checks", "incidents", "uptime"} {
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()
 			failWith := func(err error) *fakeHistory {
 				return &fakeHistory{
 					checks:    func(int64, time.Time, time.Time, domain.Page) ([]domain.Check, error) { return nil, err },
 					incidents: func(int64, *bool, domain.Page) ([]domain.Incident, error) { return nil, err },
+					uptime: func(int64, time.Time, time.Time, time.Time) (domain.UptimeStats, error) {
+						return domain.UptimeStats{}, err
+					},
 				}
 			}
 
@@ -510,7 +532,7 @@ func TestHistoryErrors(t *testing.T) {
 func TestHistoryRouting(t *testing.T) {
 	t.Parallel()
 	noHistory := New(Deps{Sites: &fakeSites{}, Clock: clock.NewFake(testNow), Limits: testLimits})
-	for _, path := range []string{"/api/v1/sites/1/checks", "/api/v1/sites/1/incidents"} {
+	for _, path := range []string{"/api/v1/sites/1/checks", "/api/v1/sites/1/incidents", "/api/v1/sites/1/uptime"} {
 		assertProblem(t, serve(noHistory, http.MethodGet, path, ""), http.StatusNotFound, CodeRouteNotFound)
 
 		rec := serve(newHistoryHandler(&fakeHistory{}, &bytes.Buffer{}), http.MethodPost, path, "{}")

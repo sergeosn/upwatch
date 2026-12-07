@@ -870,9 +870,9 @@ of them before the affected task starts.
     either is given); both forms → 400; neither → `period=24h`; `to > now` clamped to now; `from ≥ to` → 400.
     Response per §7.4.7.
 - **Definition of done:**
-  - [ ] FR-25 AC2: 997 successes + 3 failures → 99.7; 0 checks → null percent.
-  - [ ] AC3: open incident and incidents straddling both ends; AC4: avg/p95 over successes only, null if none.
-  - [ ] Handler tests for every parameter combination and the response shape (nulls included).
+  - [x] FR-25 AC2: 997 successes + 3 failures → 99.7; 0 checks → null percent.
+  - [x] AC3: open incident and incidents straddling both ends; AC4: avg/p95 over successes only, null if none.
+  - [x] Handler tests for every parameter combination and the response shape (nulls included).
 - **Verification:** `go test -race -tags integration -run Uptime ./internal/storage/postgres/...`; `go test -race -cover ./internal/httpapi/...`
 - **Commit message:** `feat(httpapi): add uptime report endpoint`
 
