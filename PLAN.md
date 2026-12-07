@@ -465,8 +465,8 @@ of them before the affected task starts.
   catch-all `/` → `404 route_not_found`, and converts the mux's own 405 into `405 method_not_allowed` JSON while
   keeping the `Allow` header (wrap when `mux.Handler(r)` returns an empty pattern).
 - **Definition of done:**
-  - [ ] Tests: problem JSON shape and content type; malformed JSON, unknown field, trailing data, wrong type → `invalid_json`.
-  - [ ] Unknown path → 404 `route_not_found` JSON; wrong method on a known route → 405 JSON with `Allow`.
+  - [x] Tests: problem JSON shape and content type; malformed JSON, unknown field, trailing data, wrong type → `invalid_json`.
+  - [x] Unknown path → 404 `route_not_found` JSON; wrong method on a known route → 405 JSON with `Allow`.
 - **Verification:** `go test -race ./internal/httpapi/...`
 - **Commit message:** `feat(httpapi): add RFC 9457 problems, strict JSON codec and JSON 404/405`
 

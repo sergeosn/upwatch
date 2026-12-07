@@ -1,0 +1,89 @@
+package httpapi
+
+import (
+	"log/slog"
+	"net/http"
+)
+
+// Deps holds the dependencies of the HTTP API. Later tasks add the
+// repositories, clock and limits their handlers need.
+type Deps struct {
+	// Logger receives the API's log lines; it should already carry
+	// component=httpapi (NFR-11). nil discards logs.
+	Logger *slog.Logger
+}
+
+// api holds the dependencies shared by every handler.
+type api struct {
+	logger *slog.Logger
+}
+
+// New returns the HTTP handler of the API (SPEC §7).
+//
+// Requests that match no route get JSON problems instead of the ServeMux's
+// plain-text defaults: 404 route_not_found, or 405 method_not_allowed with the
+// mux's Allow header when the path exists for other methods (SPEC §7.2).
+func New(d Deps) http.Handler {
+	a := &api{logger: d.Logger}
+	if a.logger == nil {
+		a.logger = slog.New(slog.DiscardHandler)
+	}
+	mux := http.NewServeMux()
+	a.routes(mux)
+	return a.withJSONFallback(mux)
+}
+
+// routes registers every endpoint on mux. Endpoints arrive with their tasks
+// (T-22 onwards).
+func (a *api) routes(_ *http.ServeMux) {}
+
+// withJSONFallback serves mux, and acts as the catch-all route for requests
+// that match no pattern.
+//
+// The fallback is not registered as a "/" pattern on mux: a method-less "/"
+// matches every request, so the mux would never report 405. Instead, an
+// empty pattern from mux.Handler means "no route": the mux's own handler is
+// run against a recorder to learn whether it is a 404 or a 405 (and the
+// Allow header), and the matching problem is written.
+func (a *api) withJSONFallback(mux *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h, pattern := mux.Handler(r)
+		if pattern != "" {
+			mux.ServeHTTP(w, r)
+			return
+		}
+
+		rec := &statusRecorder{header: http.Header{}}
+		h.ServeHTTP(rec, r)
+		if rec.status == http.StatusMethodNotAllowed {
+			if allow := rec.header.Values("Allow"); len(allow) > 0 {
+				w.Header()["Allow"] = allow
+			}
+			a.writeProblem(w, r, newProblem(http.StatusMethodNotAllowed, CodeMethodNotAllowed,
+				"Method "+r.Method+" is not allowed for "+r.URL.Path+"."))
+			return
+		}
+		a.writeProblem(w, r, newProblem(http.StatusNotFound, CodeRouteNotFound,
+			"No route matches "+r.URL.Path+"."))
+	})
+}
+
+// statusRecorder captures the status and headers of the mux's built-in
+// 404/405 handlers and discards their plain-text body.
+type statusRecorder struct {
+	header http.Header
+	status int
+}
+
+func (s *statusRecorder) Header() http.Header { return s.header }
+
+func (s *statusRecorder) WriteHeader(code int) {
+	if s.status == 0 {
+		s.status = code
+	}
+}
+
+func (s *statusRecorder) Write(b []byte) (int, error) {
+	s.WriteHeader(http.StatusOK)
+	return len(b), nil
+}
