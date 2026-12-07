@@ -67,8 +67,8 @@ func (b *syncBuffer) String() string {
 
 // e2eConfig is the common configuration of SPEC §13.3. It is built from the
 // defaults without Validate, so scenarios may use values that config.Load
-// would reject (PLAN S-1). Retry and flapping keys are added here by the
-// tasks that introduce them. The SSRF guard is off because every target runs
+// would reject (PLAN S-1). Flapping keys are added here by the task that
+// introduces them. The SSRF guard is off because every target runs
 // on 127.0.0.1; E2E-7 turns it back on.
 func e2eConfig() config.Config {
 	cfg := config.Defaults()
@@ -78,6 +78,7 @@ func e2eConfig() config.Config {
 	cfg.HTTPAddr = "127.0.0.1:0"
 	cfg.MinInterval = time.Second
 	cfg.DefaultTimeout = time.Second
+	cfg.CheckRetries = 0
 	cfg.FailureThreshold = 3
 	cfg.RecoveryThreshold = 2
 	return cfg

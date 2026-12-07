@@ -1,16 +1,21 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sergeosn/upwatch/internal/clock"
 	"github.com/sergeosn/upwatch/internal/domain"
 )
 
-// testLimits are the SPEC §8.1 / §11 defaults with Stage 1 retries (none).
+// testLimits are the SPEC §8.1 / §11 interval and timeout defaults without
+// retries; tests about the budget rule with retries set them explicitly.
 var testLimits = Limits{
 	DefaultInterval: 60 * time.Second,
 	MinInterval:     30 * time.Second,
@@ -381,4 +386,54 @@ func TestCheckViewFailure(t *testing.T) {
 			}
 		})
 	}
+}
+
+// FR-12 / SPEC §7.4.2 through the handler: with CHECK_RETRIES=1 and
+// CHECK_RETRY_DELAY=2s, 15 × 2 + 2 = 32 s > 30 s is rejected with 422, and
+// 14 × 2 + 2 = 30 s is accepted. The repository is not called on rejection.
+func TestCreateSiteBudgetRuleWithRetries(t *testing.T) {
+	t.Parallel()
+	lim := testLimits
+	lim.Retries = 1
+	lim.RetryDelay = 2 * time.Second
+
+	newHandler := func(repo SiteRepository) http.Handler {
+		var logs bytes.Buffer
+		return New(Deps{
+			Sites:    repo,
+			Clock:    clock.NewFake(testNow),
+			Logger:   slog.New(slog.NewTextHandler(&logs, nil)),
+			Limits:   lim,
+			Resolver: newFakeResolver(),
+		})
+	}
+
+	t.Run("exceeded", func(t *testing.T) {
+		t.Parallel()
+		repo := &fakeSites{}
+		rec := serve(newHandler(repo), http.MethodPost, "/api/v1/sites",
+			`{"url":"https://example.com/","interval_seconds":30,"timeout_seconds":15}`)
+		m := assertProblem(t, rec, http.StatusUnprocessableEntity, CodeValidationFailed)
+		errs, _ := m["errors"].([]any)
+		if len(errs) != 1 {
+			t.Fatalf("errors = %v, want one field error", m["errors"])
+		}
+		fe, _ := errs[0].(map[string]any)
+		if fe["field"] != "timeout_seconds" || fe["code"] != fieldCodeTimeoutBudgetExceeded {
+			t.Errorf("field error = %v, want timeout_seconds/%s", fe, fieldCodeTimeoutBudgetExceeded)
+		}
+		if len(repo.createCalls) != 0 {
+			t.Errorf("CreateSite called %d times, want 0", len(repo.createCalls))
+		}
+	})
+
+	t.Run("fits", func(t *testing.T) {
+		t.Parallel()
+		repo := &fakeSites{create: func(ns domain.NewSite) (domain.Site, error) { return storedSite(1, ns), nil }}
+		rec := serve(newHandler(repo), http.MethodPost, "/api/v1/sites",
+			`{"url":"https://example.com/","interval_seconds":30,"timeout_seconds":14}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("status = %d, want 201 (body %s)", rec.Code, rec.Body.String())
+		}
+	})
 }

@@ -168,6 +168,8 @@ func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st s
 		MaxRedirects: cfg.CheckMaxRedirects,
 		MaxBodyBytes: cfg.CheckMaxBodyBytes,
 		Clock:        o.clock,
+		Retries:      cfg.CheckRetries,
+		RetryDelay:   cfg.CheckRetryDelay,
 	}
 	if !cfg.SSRFAllowPrivate {
 		chkCfg.Blocked = urlguard.IsBlockedAddrPort // FR-14 dial-time guard
@@ -215,6 +217,8 @@ func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st s
 			MaxInterval:     cfg.MaxInterval,
 			DefaultTimeout:  cfg.DefaultTimeout,
 			MaxTimeout:      cfg.MaxTimeout,
+			Retries:         cfg.CheckRetries,
+			RetryDelay:      cfg.CheckRetryDelay,
 		},
 		Resolver:     net.DefaultResolver, // FR-3 registration-time host check
 		AllowPrivate: cfg.SSRFAllowPrivate,

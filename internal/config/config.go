@@ -44,8 +44,10 @@ type Config struct {
 	DefaultTimeout  time.Duration // DEFAULT_TIMEOUT
 	MaxTimeout      time.Duration // MAX_TIMEOUT
 
-	CheckMaxRedirects int // CHECK_MAX_REDIRECTS
-	CheckMaxBodyBytes int // CHECK_MAX_BODY_BYTES
+	CheckRetries      int           // CHECK_RETRIES
+	CheckRetryDelay   time.Duration // CHECK_RETRY_DELAY
+	CheckMaxRedirects int           // CHECK_MAX_REDIRECTS
+	CheckMaxBodyBytes int           // CHECK_MAX_BODY_BYTES
 
 	FailureThreshold  int // FAILURE_THRESHOLD
 	RecoveryThreshold int // RECOVERY_THRESHOLD
@@ -203,6 +205,8 @@ func registry() []key {
 		durationKey("DEFAULT_TIMEOUT", 10*time.Second, func(c *Config) *time.Duration { return &c.DefaultTimeout }, wholeSeconds, atLeast(time.Second)),
 		durationKey("MAX_TIMEOUT", 30*time.Second, func(c *Config) *time.Duration { return &c.MaxTimeout }, wholeSeconds, between(time.Second, 60*time.Second)),
 
+		intKey("CHECK_RETRIES", 1, func(c *Config) *int { return &c.CheckRetries }, between(0, 3)),
+		durationKey("CHECK_RETRY_DELAY", 2*time.Second, func(c *Config) *time.Duration { return &c.CheckRetryDelay }, between(time.Duration(0), 10*time.Second)),
 		intKey("CHECK_MAX_REDIRECTS", 5, func(c *Config) *int { return &c.CheckMaxRedirects }, between(0, 10)),
 		intKey("CHECK_MAX_BODY_BYTES", 1048576, func(c *Config) *int { return &c.CheckMaxBodyBytes }, between(0, 10485760)),
 

@@ -9,14 +9,6 @@ import (
 	"time"
 )
 
-// Stage 1 runs one attempt per check, so the budget rule uses CHECK_RETRIES = 0
-// (SPEC §15 Stage 1, PLAN T-05). The CHECK_RETRIES and CHECK_RETRY_DELAY keys
-// replace these constants when retries arrive (T-40).
-const (
-	stage1CheckRetries    = 0
-	stage1CheckRetryDelay = time.Duration(0)
-)
-
 // Validate checks every per-key rule of the registry and the cross-key rules of
 // SPEC §11. It returns nil or an *Error listing all violations sorted by key
 // (FR-31 AC3).
@@ -113,9 +105,9 @@ func crossKeyRules() []crossRule {
 		},
 		{
 			key:  "DEFAULT_TIMEOUT",
-			deps: []string{"DEFAULT_TIMEOUT", "MIN_INTERVAL"},
+			deps: []string{"DEFAULT_TIMEOUT", "MIN_INTERVAL", "CHECK_RETRIES", "CHECK_RETRY_DELAY"},
 			check: func(c Config) error {
-				if err := checkBudget(c.DefaultTimeout, c.MinInterval, stage1CheckRetries, stage1CheckRetryDelay); err != nil {
+				if err := checkBudget(c.DefaultTimeout, c.MinInterval, c.CheckRetries, c.CheckRetryDelay); err != nil {
 					return fmt.Errorf("against MIN_INTERVAL: %w", err)
 				}
 				return nil

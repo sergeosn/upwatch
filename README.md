@@ -116,6 +116,8 @@ An invalid value stops startup with exit code 2 and a list of every invalid key.
 | `DEFAULT_INTERVAL` | `60s` | Check interval for a site created without one |
 | `MIN_INTERVAL` / `MAX_INTERVAL` | `30s` / `1h` | Allowed range of a site's interval |
 | `DEFAULT_TIMEOUT` / `MAX_TIMEOUT` | `10s` / `30s` | Default and maximum check timeout |
+| `CHECK_RETRIES` | `1` | Extra attempts after a timeout, DNS or connection error or a 5xx response (0–3) |
+| `CHECK_RETRY_DELAY` | `2s` | Pause between attempts (0–10s). With retries, `timeout × (1 + retries) + retries × delay` must fit in the interval |
 | `CHECK_MAX_REDIRECTS` | `5` | Redirects followed per check (0–10) |
 | `CHECK_MAX_BODY_BYTES` | `1048576` | Response body bytes read per check |
 | `FAILURE_THRESHOLD` | `3` | Consecutive failures before a site is `down` |

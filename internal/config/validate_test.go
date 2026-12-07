@@ -92,7 +92,7 @@ func TestValidateRules(t *testing.T) {
 		{"WORKER_COUNT above", func(c *Config) { c.WorkerCount = 501 }, []string{"WORKER_COUNT"}},
 
 		// MIN_INTERVAL: whole seconds, >= 1s.
-		{"MIN_INTERVAL 1s", func(c *Config) { c.MinInterval, c.DefaultTimeout = time.Second, time.Second }, nil},
+		{"MIN_INTERVAL 1s", func(c *Config) { c.MinInterval, c.DefaultTimeout, c.CheckRetries = time.Second, time.Second, 0 }, nil},
 		{"MIN_INTERVAL below 1s", func(c *Config) { c.MinInterval = 0 }, []string{"MIN_INTERVAL"}},
 		{"MIN_INTERVAL fraction", func(c *Config) { c.MinInterval, c.DefaultTimeout = 1500*time.Millisecond, time.Second }, []string{"MIN_INTERVAL"}},
 
@@ -112,10 +112,40 @@ func TestValidateRules(t *testing.T) {
 		{"DEFAULT_TIMEOUT 1s", func(c *Config) { c.DefaultTimeout = time.Second }, nil},
 		{"DEFAULT_TIMEOUT below 1s", func(c *Config) { c.DefaultTimeout = 0 }, []string{"DEFAULT_TIMEOUT"}},
 		{"DEFAULT_TIMEOUT fraction", func(c *Config) { c.DefaultTimeout = 1500 * time.Millisecond }, []string{"DEFAULT_TIMEOUT"}},
-		{"DEFAULT_TIMEOUT = MAX_TIMEOUT", func(c *Config) { c.DefaultTimeout, c.MaxTimeout = 20*time.Second, 20*time.Second }, nil},
-		{"DEFAULT_TIMEOUT above MAX_TIMEOUT", func(c *Config) { c.DefaultTimeout, c.MaxTimeout = 21*time.Second, 20*time.Second }, []string{"DEFAULT_TIMEOUT"}},
-		{"budget: timeout = MIN_INTERVAL", func(c *Config) { c.DefaultTimeout, c.MinInterval = 30*time.Second, 30*time.Second }, nil},
-		{"budget: timeout > MIN_INTERVAL", func(c *Config) { c.DefaultTimeout, c.MinInterval = 30*time.Second, 29*time.Second }, []string{"DEFAULT_TIMEOUT"}},
+		{"DEFAULT_TIMEOUT = MAX_TIMEOUT", func(c *Config) { c.DefaultTimeout, c.MaxTimeout, c.CheckRetries = 20*time.Second, 20*time.Second, 0 }, nil},
+		{"DEFAULT_TIMEOUT above MAX_TIMEOUT", func(c *Config) { c.DefaultTimeout, c.MaxTimeout, c.CheckRetries = 21*time.Second, 20*time.Second, 0 }, []string{"DEFAULT_TIMEOUT"}},
+		{"budget: timeout = MIN_INTERVAL", func(c *Config) {
+			c.DefaultTimeout, c.MinInterval, c.CheckRetries = 30*time.Second, 30*time.Second, 0
+		}, nil},
+		{"budget: timeout > MIN_INTERVAL", func(c *Config) {
+			c.DefaultTimeout, c.MinInterval, c.CheckRetries = 30*time.Second, 29*time.Second, 0
+		}, []string{"DEFAULT_TIMEOUT"}},
+		// Budget with retries: 10 × (1 + 1) + 1 × 2 = 22s.
+		{"budget with retries fits", func(c *Config) {
+			c.DefaultTimeout, c.MinInterval, c.DefaultInterval = 10*time.Second, 22*time.Second, 22*time.Second
+			c.CheckRetries, c.CheckRetryDelay = 1, 2*time.Second
+		}, nil},
+		{"budget with retries exceeded", func(c *Config) {
+			c.DefaultTimeout, c.MinInterval, c.DefaultInterval = 10*time.Second, 20*time.Second, 20*time.Second
+			c.CheckRetries, c.CheckRetryDelay = 1, 2*time.Second
+		}, []string{"DEFAULT_TIMEOUT"}},
+		{"budget exceeded by retry delay alone", func(c *Config) {
+			c.DefaultTimeout, c.MinInterval = 10*time.Second, 30*time.Second
+			c.CheckRetries, c.CheckRetryDelay = 2, 1*time.Second
+		}, []string{"DEFAULT_TIMEOUT"}},
+		{"budget skipped when CHECK_RETRIES is invalid", func(c *Config) {
+			c.DefaultTimeout, c.MinInterval, c.CheckRetries = 10*time.Second, 20*time.Second, 4
+		}, []string{"CHECK_RETRIES"}},
+
+		// CHECK_RETRIES: 0–3. CHECK_RETRY_DELAY: 0–10s.
+		{"CHECK_RETRIES min", func(c *Config) { c.CheckRetries = 0 }, nil},
+		{"CHECK_RETRIES max", func(c *Config) { c.CheckRetries, c.DefaultTimeout = 3, 5*time.Second }, nil},
+		{"CHECK_RETRIES below", func(c *Config) { c.CheckRetries = -1 }, []string{"CHECK_RETRIES"}},
+		{"CHECK_RETRIES above", func(c *Config) { c.CheckRetries = 4 }, []string{"CHECK_RETRIES"}},
+		{"CHECK_RETRY_DELAY min", func(c *Config) { c.CheckRetryDelay = 0 }, nil},
+		{"CHECK_RETRY_DELAY max", func(c *Config) { c.CheckRetryDelay = 10 * time.Second }, nil},
+		{"CHECK_RETRY_DELAY below", func(c *Config) { c.CheckRetryDelay = -time.Millisecond }, []string{"CHECK_RETRY_DELAY"}},
+		{"CHECK_RETRY_DELAY above", func(c *Config) { c.CheckRetryDelay = 10*time.Second + time.Millisecond }, []string{"CHECK_RETRY_DELAY"}},
 
 		// MAX_TIMEOUT: whole seconds, 1s–60s.
 		{"MAX_TIMEOUT min", func(c *Config) { c.MaxTimeout, c.DefaultTimeout = time.Second, time.Second }, nil},

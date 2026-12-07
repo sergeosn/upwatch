@@ -75,6 +75,8 @@ func TestDefaults(t *testing.T) {
 		MaxInterval:           time.Hour,
 		DefaultTimeout:        10 * time.Second,
 		MaxTimeout:            30 * time.Second,
+		CheckRetries:          1,
+		CheckRetryDelay:       2 * time.Second,
 		CheckMaxRedirects:     5,
 		CheckMaxBodyBytes:     1048576,
 		FailureThreshold:      3,

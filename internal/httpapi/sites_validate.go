@@ -36,8 +36,7 @@ type Limits struct {
 	MaxInterval     time.Duration // MAX_INTERVAL
 	DefaultTimeout  time.Duration // DEFAULT_TIMEOUT
 	MaxTimeout      time.Duration // MAX_TIMEOUT
-	// Retries and RetryDelay feed the budget rule. They stay zero until the
-	// retry keys arrive (T-41): Stage 1 runs one attempt per check.
+	// Retries and RetryDelay feed the budget rule (FR-12).
 	Retries    int           // CHECK_RETRIES
 	RetryDelay time.Duration // CHECK_RETRY_DELAY
 }

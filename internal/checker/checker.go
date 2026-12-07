@@ -40,6 +40,12 @@ type Config struct {
 	MaxBodyBytes int         // CHECK_MAX_BODY_BYTES (FR-11 AC5)
 	Clock        clock.Clock // source of CheckedAt; nil means clock.Real()
 
+	// Retries is the number of extra attempts after a retryable failure
+	// (CHECK_RETRIES, FR-12); negative values mean 0. RetryDelay is the pause
+	// between attempts (CHECK_RETRY_DELAY).
+	Retries    int
+	RetryDelay time.Duration
+
 	// Blocked reports whether a connection to an address must be refused
 	// (FR-14). It is consulted for every dial, including redirects, with the
 	// IP actually dialed. Nil allows every address (SSRF_ALLOW_PRIVATE=true).
@@ -52,6 +58,8 @@ type HTTPChecker struct {
 	clock        clock.Clock
 	userAgent    string
 	maxBodyBytes int64
+	retries      int
+	retryDelay   time.Duration
 }
 
 var _ Checker = (*HTTPChecker)(nil)
@@ -93,30 +101,73 @@ func New(cfg Config) *HTTPChecker {
 		clock:        clk,
 		userAgent:    cfg.UserAgent,
 		maxBodyBytes: int64(max(cfg.MaxBodyBytes, 0)),
+		retries:      max(cfg.Retries, 0),
+		retryDelay:   max(cfg.RetryDelay, 0),
 	}
 }
 
-// Check performs one attempt against t (retries arrive with FR-12). Failures
-// are encoded in the result; a non-nil error means ctx itself ended and the
-// result must be discarded.
+// Check runs up to 1 + Retries attempts against t (SPEC §8.3, FR-12): a
+// failed attempt is retried after RetryDelay only when it is retryable. The
+// result is the last attempt's, with Attempts set to the number of attempts
+// made and CheckedAt to the start of the first one. Failures are encoded in
+// the result; a non-nil error means ctx itself ended and the result must be
+// discarded.
 func (c *HTTPChecker) Check(ctx context.Context, t Target) (domain.CheckResult, error) {
-	res := domain.CheckResult{
-		SiteID:       t.SiteID,
-		CheckedAt:    c.clock.Now(),
-		ResponseTime: -1,
-		Attempts:     1,
-	}
-	if err := ctx.Err(); err != nil {
-		return res, fmt.Errorf("check site %d: %w", t.SiteID, err)
-	}
+	checkedAt := c.clock.Now()
+	var res domain.CheckResult
+	for attempt := 1; ; attempt++ {
+		res = domain.CheckResult{
+			SiteID:       t.SiteID,
+			CheckedAt:    checkedAt,
+			ResponseTime: -1,
+			Attempts:     attempt,
+		}
+		if err := ctx.Err(); err != nil {
+			return res, fmt.Errorf("check site %d: %w", t.SiteID, err)
+		}
 
-	c.attempt(ctx, t, &res)
+		c.attempt(ctx, t, &res)
 
-	// The parent context wins over whatever the attempt observed (PLAN R-2).
-	if err := ctx.Err(); err != nil {
-		return res, fmt.Errorf("check site %d: %w", t.SiteID, err)
+		// The parent context wins over whatever the attempt observed (PLAN R-2).
+		if err := ctx.Err(); err != nil {
+			return res, fmt.Errorf("check site %d: %w", t.SiteID, err)
+		}
+		if res.Success || !retryable(res) || attempt > c.retries {
+			return res, nil
+		}
+		if err := sleep(ctx, c.retryDelay); err != nil {
+			return res, fmt.Errorf("check site %d: %w", t.SiteID, err)
+		}
 	}
-	return res, nil
+}
+
+// retryable reports whether a failed attempt may be retried (SPEC §8.3):
+// timeouts, DNS and connection errors, and HTTP 5xx responses.
+func retryable(res domain.CheckResult) bool {
+	switch res.ErrorKind {
+	case domain.ErrorKindTimeout, domain.ErrorKindDNS, domain.ErrorKindConnection:
+		return true
+	case domain.ErrorKindHTTPStatus:
+		return res.StatusCode >= 500 && res.StatusCode <= 599
+	default:
+		return false
+	}
+}
+
+// sleep waits for d or until ctx ends, whichever comes first. It returns the
+// context error when ctx ended first.
+func sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // attempt runs one GET under its own deadline and fills res.

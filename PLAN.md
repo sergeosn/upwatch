@@ -754,11 +754,11 @@ of them before the affected task starts.
   - `app` passes `CHECK_RETRIES`/`CHECK_RETRY_DELAY` to `checker.Config` and to `httpapi.Limits`, so the API budget
     rule of §7.4.2 uses the real values. The e2e harness sets `CHECK_RETRIES=0` (SPEC §13.3 common setup).
 - **Definition of done:**
-  - [ ] AC1: 503 then 200 → success, `attempts = 2`; AC2: 404 → failed, `attempts = 1`; AC3: last attempt stored.
-  - [ ] Cancellation during the retry delay returns an error promptly (test with 10 ms delays, no synctest + network mix).
-  - [ ] Validation tests for both keys and for the budget rule with retries (e.g. `DEFAULT_TIMEOUT=10s`, `MIN_INTERVAL=20s`, retries 1, delay 2s → violation); examples test passes.
-  - [ ] Handler test: `timeout_seconds=15`, `interval_seconds=30`, retries 1, delay 2 → `timeout_budget_exceeded`.
-  - [ ] `make test-e2e` still green.
+  - [x] AC1: 503 then 200 → success, `attempts = 2`; AC2: 404 → failed, `attempts = 1`; AC3: last attempt stored.
+  - [x] Cancellation during the retry delay returns an error promptly (test with 10 ms delays, no synctest + network mix).
+  - [x] Validation tests for both keys and for the budget rule with retries (e.g. `DEFAULT_TIMEOUT=10s`, `MIN_INTERVAL=20s`, retries 1, delay 2s → violation); examples test passes.
+  - [x] Handler test: `timeout_seconds=15`, `interval_seconds=30`, retries 1, delay 2 → `timeout_budget_exceeded`.
+  - [x] `make test-e2e` still green.
 - **Verification:** `go test -race ./internal/checker/... ./internal/config/... ./internal/httpapi/...`; `make test-e2e`
 - **Commit message:** `feat(checker): retry transient failures and enforce the timeout budget with retries`
 

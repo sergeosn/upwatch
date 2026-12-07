@@ -33,6 +33,10 @@ default_timeout: 10s
 max_timeout: 30s
 
 # HTTP checks
+# Retries inside a check (FR-12): extra attempts after a timeout, DNS or
+# connection error or a 5xx response (0-3), and the pause between attempts.
+check_retries: 1
+check_retry_delay: 2s
 check_max_redirects: 5
 check_max_body_bytes: 1048576
 
