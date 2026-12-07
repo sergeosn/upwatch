@@ -21,12 +21,14 @@
 
 ### 1.1 How the executing agent uses this plan
 
-1. Pick the first task whose dependencies are all done.
+1. The human names the task: the first one whose dependencies are all done (a task is done when every box in its
+   **Definition of done** is ticked). Session rules for the agent are in `AGENTS.md`.
 2. Read the SPEC sections the task cites (requirement IDs and § numbers). SPEC.md is normative; this plan says
    *how and in what order*. If the two disagree, stop and ask the human.
 3. Implement only what the task describes: no features from later tasks, no features outside SPEC.
 4. Run the task's **Verification** commands plus the **Standard definition of done** below.
-5. Commit with the task's commit message (Conventional Commits; the body may list details). One commit per task.
+5. Tick the task's **Definition of done** boxes in this file and propose the task's commit message (Conventional
+   Commits; the body may list details). The human reviews and commits: one commit per task, including the ticked boxes.
 6. At the end of a phase, the human runs the phase **Checkpoint** (§5).
 
 ### 1.2 Standard definition of done (applies to every task, in addition to the task's own list)
