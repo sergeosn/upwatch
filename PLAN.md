@@ -276,10 +276,10 @@ of them before the affected task starts.
   **parent** ctx is cancelled, `Check` returns `ctx.Err()` (result must be discarded); otherwise the error is always nil.
   Retries come in T-39 (one attempt now, `Attempts = 1`).
 - **Definition of done:**
-  - [ ] FR-11 AC1: headers asserted on an `httptest` server; no `Cookie` after a `Set-Cookie`; `ConnState` sees `StateNew` twice for two checks.
-  - [ ] FR-11 AC1a: with `HTTP_PROXY`/`HTTPS_PROXY` (`t.Setenv`) pointing at a fake proxy, proxy gets 0 requests.
-  - [ ] FR-11 AC2–AC7 and each FR-13 stimulus (except `blocked_address`) produce the expected result.
-  - [ ] Parent-ctx cancellation returns a non-nil error; attempt timeout returns `timeout` with nil error.
+  - [x] FR-11 AC1: headers asserted on an `httptest` server; no `Cookie` after a `Set-Cookie`; `ConnState` sees `StateNew` twice for two checks.
+  - [x] FR-11 AC1a: with `HTTP_PROXY`/`HTTPS_PROXY` (`t.Setenv`) pointing at a fake proxy, proxy gets 0 requests.
+  - [x] FR-11 AC2–AC7 and each FR-13 stimulus (except `blocked_address`) produce the expected result.
+  - [x] Parent-ctx cancellation returns a non-nil error; attempt timeout returns `timeout` with nil error.
 - **Verification:** `go test -race -run 'Test(Check|Classify)' ./internal/checker/...`
 - **Commit message:** `feat(checker): execute HTTP checks with timeouts, redirects and body limit`
 
