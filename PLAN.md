@@ -1301,8 +1301,8 @@ of them before the affected task starts.
   `/readyz`, `/metrics` (the last three without security), with examples from the spec. CI job runs
   `npx @redocly/cli@<pinned> lint api/openapi.yaml`.
 - **Definition of done:**
-  - [ ] All 11 endpoints of §7.4 documented; examples match §7.4.1–7.4.9.
-  - [ ] Lint passes with 0 errors.
+  - [x] All 11 endpoints of §7.4 documented; examples match §7.4.1–7.4.9.
+  - [x] Lint passes with 0 errors.
 - **Verification:** `npx @redocly/cli@<pinned> lint api/openapi.yaml`
 - **Commit message:** `docs(api): add OpenAPI description of the HTTP API`
 

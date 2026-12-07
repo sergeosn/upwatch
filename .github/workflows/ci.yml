@@ -135,6 +135,17 @@ jobs:
       - name: Run version
         run: docker run --rm upwatch:ci version
 
+  openapi:
+    name: openapi
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Lint the OpenAPI description
+        run: npx --yes @redocly/cli@2.87.0 lint api/openapi.yaml
+
   # NFR-1–NFR-3 (SPEC §13.4): too slow for every PR, so it runs only when the
   # workflow is started by hand (PLAN R-15).
   loadtest:

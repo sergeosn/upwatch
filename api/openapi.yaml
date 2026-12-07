@@ -1,0 +1,1260 @@
+openapi: 3.1.0
+info:
+  title: upwatch API
+  version: 1.0.0
+  summary: Uptime monitoring for HTTP endpoints.
+  description: |
+    HTTP API of upwatch (SPEC §7). It manages monitored sites and reads their
+    check history, uptime and incidents.
+
+    Conventions (SPEC §7.1):
+
+    - JSON only, UTF-8. Success responses use `application/json; charset=utf-8`;
+      errors use `application/problem+json` (RFC 9457, see `Problem`).
+    - Timestamps are RFC 3339, UTC, millisecond precision
+      (`2026-12-06T12:00:00.123Z`). Query parameters accept any RFC 3339 value
+      with an offset.
+    - IDs are positive 64-bit integers.
+    - Optional values that are absent are `null`, never omitted.
+    - When `API_TOKEN` is set, every `/api/v1/*` request needs
+      `Authorization: Bearer <token>` (FR-29). `/healthz`, `/readyz` and
+      `/metrics` never need it.
+    - Every response carries an `X-Request-ID` header. A valid incoming
+      `X-Request-ID` (`^[A-Za-z0-9_-]{1,64}$`) is reused (FR-34).
+    - A request that matches no route gets `404 route_not_found`; a known path
+      with an unsupported method gets `405 method_not_allowed` with an `Allow`
+      header. Both are `Problem` documents.
+
+    Limits that depend on configuration (SPEC §11), with their defaults:
+    `interval_seconds` is `MIN_INTERVAL`–`MAX_INTERVAL` (30–3600),
+    `timeout_seconds` is 1–`MAX_TIMEOUT` (1–30), and the number of sites is at
+    most `MAX_SITES`.
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: /
+    description: |
+      The host serving the API. A local instance listens on `HTTP_ADDR`
+      (default `:8080`), e.g. `http://localhost:8080`.
+security:
+  - bearerAuth: []
+tags:
+  - name: Sites
+    description: Create, read, update and delete monitored sites (FR-1–FR-9).
+  - name: History
+    description: Check history, uptime reports and incidents (FR-24–FR-26).
+  - name: Operations
+    description: Health, readiness and metrics (FR-27, FR-28). No authentication.
+
+paths:
+  /api/v1/sites:
+    post:
+      tags: [Sites]
+      operationId: createSite
+      summary: Create a site
+      description: |
+        Registers a URL for monitoring (FR-1). The URL is validated and
+        normalized (FR-2) and, unless `SSRF_ALLOW_PRIVATE=true`, its host must
+        not resolve to a blocked address (FR-3). A new site has
+        `status = "unknown"` and is checked right away when enabled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SiteCreate'
+            examples:
+              create:
+                summary: Create a site
+                value:
+                  url: https://api.example.com/health
+                  name: Example API
+                  interval_seconds: 60
+                  timeout_seconds: 10
+                  enabled: true
+      responses:
+        '201':
+          description: Site created.
+          headers:
+            Location:
+              description: Path of the new site, `/api/v1/sites/{id}`.
+              schema:
+                type: string
+                example: /api/v1/sites/42
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Site'
+              examples:
+                created:
+                  $ref: '#/components/examples/NewSite'
+        '400':
+          $ref: '#/components/responses/InvalidJSON'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: |
+            The normalized URL is already registered (`site_already_exists`),
+            or `MAX_SITES` is reached (`site_limit_reached`).
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                site_already_exists:
+                  value:
+                    type: urn:upwatch:problem:site_already_exists
+                    title: Site already exists
+                    status: 409
+                    detail: A site with URL https://api.example.com/health already exists.
+                    code: site_already_exists
+                    request_id: 9f86d081884c7d65
+                site_limit_reached:
+                  value:
+                    type: urn:upwatch:problem:site_limit_reached
+                    title: Site limit reached
+                    status: 409
+                    detail: The limit of 1000 sites is reached.
+                    code: site_limit_reached
+                    request_id: 9f86d081884c7d65
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      tags: [Sites]
+      operationId: listSites
+      summary: List sites
+      description: |
+        Returns sites ordered by `id` ascending, cursor-paginated (FR-4,
+        SPEC §7.3). The filters combine with AND.
+      parameters:
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/cursor'
+        - name: status
+          in: query
+          description: Only sites with this status.
+          schema:
+            $ref: '#/components/schemas/SiteStatus'
+        - name: enabled
+          in: query
+          description: Only enabled (`true`) or paused (`false`) sites.
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: A page of sites.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SitePage'
+              examples:
+                page:
+                  summary: Last page
+                  value:
+                    items:
+                      - id: 42
+                        name: Example API
+                        url: https://api.example.com/health
+                        interval_seconds: 60
+                        timeout_seconds: 10
+                        enabled: true
+                        status: up
+                        flapping: false
+                        consecutive_failures: 0
+                        consecutive_successes: 17
+                        status_changed_at: '2026-12-06T11:43:10.512Z'
+                        last_check: null
+                        next_check_at: '2026-12-06T12:01:01.004Z'
+                        created_at: '2026-12-01T09:00:00.000Z'
+                        updated_at: '2026-12-01T09:00:00.000Z'
+                    next_cursor: null
+        '400':
+          $ref: '#/components/responses/BadQueryOrCursor'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/sites/{id}:
+    parameters:
+      - $ref: '#/components/parameters/siteId'
+    get:
+      tags: [Sites]
+      operationId: getSite
+      summary: Get a site
+      description: Returns one site with its newest check in `last_check` (FR-5).
+      responses:
+        '200':
+          description: The site.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Site'
+              examples:
+                site:
+                  $ref: '#/components/examples/Site'
+        '400':
+          $ref: '#/components/responses/InvalidPathParam'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    patch:
+      tags: [Sites]
+      operationId: updateSite
+      summary: Update a site
+      description: |
+        JSON merge semantics: only the keys present are changed (FR-6).
+        `url` cannot be changed (`immutable`) and no key may be `null`
+        (`null_not_allowed`). `{}` leaves the site unchanged.
+        Setting `enabled=false` pauses the site: an open incident is closed with
+        `close_reason = "paused"` and `status` becomes `unknown`. Setting
+        `enabled=true` makes the site due at once (FR-7).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SiteUpdate'
+            examples:
+              pause:
+                summary: Change the interval and pause
+                value:
+                  interval_seconds: 120
+                  enabled: false
+      responses:
+        '200':
+          description: The updated site.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Site'
+              examples:
+                site:
+                  $ref: '#/components/examples/Site'
+        '400':
+          $ref: '#/components/responses/BadPathOrJSON'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [Sites]
+      operationId: deleteSite
+      summary: Delete a site
+      description: |
+        Removes the site together with its checks, incidents and notifications,
+        including pending ones (FR-8).
+      responses:
+        '204':
+          description: Deleted. The body is empty.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '400':
+          $ref: '#/components/responses/InvalidPathParam'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/sites/{id}/checks:
+    parameters:
+      - $ref: '#/components/parameters/siteId'
+    get:
+      tags: [History]
+      operationId: listChecks
+      summary: Check history
+      description: |
+        Returns the site's checks in `[from, to)` on `checked_at`, newest first
+        (`checked_at DESC, id DESC`), cursor-paginated (FR-24). Defaults:
+        `to` = now, `from` = `to` − 24 h. `from` ≥ `to` is
+        `400 invalid_query_param`.
+      parameters:
+        - name: from
+          in: query
+          description: Start of the range, inclusive (RFC 3339). Default `to` − 24 h.
+          schema:
+            type: string
+            format: date-time
+          example: '2026-12-05T12:00:00Z'
+        - name: to
+          in: query
+          description: End of the range, exclusive (RFC 3339). Default now.
+          schema:
+            type: string
+            format: date-time
+          example: '2026-12-06T12:00:00Z'
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/cursor'
+      responses:
+        '200':
+          description: A page of checks.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckPage'
+              examples:
+                page:
+                  value:
+                    items:
+                      - id: 90211
+                        checked_at: '2026-12-06T12:00:01.004Z'
+                        success: false
+                        status_code: 503
+                        response_time_ms: 87
+                        error_kind: http_status
+                        error: unexpected status 503
+                        attempts: 2
+                    next_cursor: eyJ0IjoiMjAyNi0xMi0wNlQxMjowMDowMS4wMDRaIiwiaWQiOjkwMjExfQ
+        '400':
+          $ref: '#/components/responses/BadPathQueryOrCursor'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/sites/{id}/uptime:
+    parameters:
+      - $ref: '#/components/parameters/siteId'
+    get:
+      tags: [History]
+      operationId: getUptime
+      summary: Uptime report
+      description: |
+        Returns statistics for a range (FR-25), chosen by `period` (ending now)
+        **or** by `from` + `to` (both required if either is given). Giving
+        `period` together with `from`/`to` is `400 invalid_query_param`;
+        giving neither means `period=24h`. A `to` later than now is clamped to
+        now.
+      parameters:
+        - name: period
+          in: query
+          description: Range ending now. Not allowed together with `from`/`to`.
+          schema:
+            type: string
+            enum: ['1h', '24h', '7d', '30d']
+            default: '24h'
+        - name: from
+          in: query
+          description: Start of the range, inclusive (RFC 3339). Requires `to`.
+          schema:
+            type: string
+            format: date-time
+          example: '2026-12-05T12:00:00Z'
+        - name: to
+          in: query
+          description: End of the range, exclusive (RFC 3339). Requires `from`.
+          schema:
+            type: string
+            format: date-time
+          example: '2026-12-06T12:00:00Z'
+      responses:
+        '200':
+          description: The uptime report.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UptimeStats'
+              examples:
+                report:
+                  value:
+                    site_id: 42
+                    from: '2026-12-05T12:00:00.000Z'
+                    to: '2026-12-06T12:00:00.000Z'
+                    total_checks: 1440
+                    successful_checks: 1437
+                    failed_checks: 3
+                    uptime_percent: 99.792
+                    avg_response_time_ms: 128
+                    p95_response_time_ms: 241
+                    incident_count: 1
+                    downtime_seconds: 182
+        '400':
+          $ref: '#/components/responses/BadPathOrQuery'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/sites/{id}/incidents:
+    parameters:
+      - $ref: '#/components/parameters/siteId'
+    get:
+      tags: [History]
+      operationId: listIncidents
+      summary: Incident history
+      description: |
+        Returns the site's incidents ordered `started_at DESC, id DESC`,
+        cursor-paginated (FR-26).
+      parameters:
+        - name: open
+          in: query
+          description: '`true`: only open incidents (`resolved_at = null`); `false`: only resolved ones.'
+          schema:
+            type: boolean
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/cursor'
+      responses:
+        '200':
+          description: A page of incidents.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IncidentPage'
+              examples:
+                page:
+                  value:
+                    items:
+                      - id: 7
+                        site_id: 42
+                        started_at: '2026-12-06T08:12:00.000Z'
+                        resolved_at: '2026-12-06T08:15:02.000Z'
+                        duration_seconds: 182
+                        cause: 'http_status: unexpected status 503'
+                        close_reason: recovered
+                    next_cursor: null
+        '400':
+          $ref: '#/components/responses/BadPathQueryOrCursor'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /healthz:
+    get:
+      tags: [Operations]
+      operationId: healthz
+      summary: Liveness
+      description: Answers `200` while the process runs, without dependency checks (FR-27).
+      security: []
+      responses:
+        '200':
+          description: The process is running.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+              examples:
+                ok:
+                  value:
+                    status: ok
+
+  /readyz:
+    get:
+      tags: [Operations]
+      operationId: readyz
+      summary: Readiness
+      description: |
+        Answers `200` only when startup finished, shutdown has not started and a
+        database ping (1 s timeout) succeeds; otherwise `503 not_ready` (FR-27).
+      security: []
+      responses:
+        '200':
+          description: Ready to serve.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+              examples:
+                ready:
+                  value:
+                    status: ready
+        '503':
+          description: Not ready (`not_ready`).
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                not_ready:
+                  value:
+                    type: urn:upwatch:problem:not_ready
+                    title: Not ready
+                    status: 503
+                    detail: The database is not reachable.
+                    code: not_ready
+                    request_id: 9f86d081884c7d65
+
+  /metrics:
+    get:
+      tags: [Operations]
+      operationId: metrics
+      summary: Prometheus metrics
+      description: Metrics of SPEC §10 in the Prometheus text exposition format (FR-28).
+      security: []
+      responses:
+        '200':
+          description: Current metric values.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            text/plain:
+              schema:
+                type: string
+              examples:
+                metrics:
+                  value: |
+                    # HELP upwatch_checks_total Checks performed, by result and error kind.
+                    # TYPE upwatch_checks_total counter
+                    upwatch_checks_total{error_kind="none",result="success"} 1
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        `Authorization: Bearer <API_TOKEN>`. Required on `/api/v1/*` only when
+        `API_TOKEN` is set; without it the API is open (FR-29).
+
+  headers:
+    X-Request-ID:
+      description: Request ID; the incoming one when valid, otherwise a new 16-byte hex ID (FR-34).
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{1,64}$'
+        example: 9f86d081884c7d65
+
+  parameters:
+    siteId:
+      name: id
+      in: path
+      required: true
+      description: Site ID. Not a positive 64-bit integer → `400 invalid_path_param`.
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+      example: 42
+    limit:
+      name: limit
+      in: query
+      description: Page size (SPEC §7.3). Outside 1–200 → `400 invalid_query_param`.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    cursor:
+      name: cursor
+      in: query
+      description: |
+        Opaque `next_cursor` from a previous page, used with the same filters.
+        Clients must not construct it. Not decodable → `400 invalid_cursor`.
+      schema:
+        type: string
+      example: eyJpZCI6NTB9
+
+  schemas:
+    SiteStatus:
+      type: string
+      description: '`unknown` until the first state is established, and after a pause.'
+      enum: [unknown, up, down]
+
+    ErrorKind:
+      type: string
+      description: Classification of a failed check (FR-13).
+      enum: [timeout, dns, connection, tls, http_status, too_many_redirects, blocked_address, other]
+
+    Site:
+      type: object
+      description: A monitored site (SPEC §7.4.1).
+      required:
+        - id
+        - name
+        - url
+        - interval_seconds
+        - timeout_seconds
+        - enabled
+        - status
+        - flapping
+        - consecutive_failures
+        - consecutive_successes
+        - status_changed_at
+        - last_check
+        - next_check_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        url:
+          type: string
+          format: uri
+          maxLength: 2048
+          description: Normalized URL (FR-2).
+        interval_seconds:
+          type: integer
+        timeout_seconds:
+          type: integer
+        enabled:
+          type: boolean
+        status:
+          $ref: '#/components/schemas/SiteStatus'
+        flapping:
+          type: boolean
+        consecutive_failures:
+          type: integer
+          minimum: 0
+        consecutive_successes:
+          type: integer
+          minimum: 0
+        status_changed_at:
+          type: [string, 'null']
+          format: date-time
+        last_check:
+          description: The newest check; `null` before the first check.
+          oneOf:
+            - $ref: '#/components/schemas/Check'
+            - type: 'null'
+        next_check_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    SiteCreate:
+      type: object
+      description: Body of `POST /api/v1/sites` (SPEC §7.4.2). Unknown keys are `400 invalid_json`.
+      additionalProperties: false
+      required: [url]
+      properties:
+        url:
+          type: string
+          maxLength: 2048
+          description: |
+            `http` or `https` URL with an ASCII host and no userinfo (FR-2).
+            Stored normalized: lower-case scheme and host, no default port, no
+            fragment, empty path becomes `/`.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Trimmed; no control characters. Default is the URL host (with `:port` if non-default).
+        interval_seconds:
+          type: integer
+          description: '`MIN_INTERVAL`–`MAX_INTERVAL` in seconds. Default `DEFAULT_INTERVAL` (60).'
+        timeout_seconds:
+          type: integer
+          minimum: 1
+          description: |
+            1–`MAX_TIMEOUT`. Default `DEFAULT_TIMEOUT` (10). Budget rule:
+            `timeout × (1 + CHECK_RETRIES) + CHECK_RETRIES × CHECK_RETRY_DELAY ≤ interval_seconds`,
+            else `timeout_budget_exceeded`.
+        enabled:
+          type: boolean
+          default: true
+
+    SiteUpdate:
+      type: object
+      description: |
+        Body of `PATCH /api/v1/sites/{id}` (FR-6). Only the keys present are
+        changed; validation is that of `SiteCreate`. `url` → `422 immutable`;
+        a `null` value → `422 null_not_allowed`.
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        interval_seconds:
+          type: integer
+        timeout_seconds:
+          type: integer
+          minimum: 1
+        enabled:
+          type: boolean
+
+    Check:
+      type: object
+      description: One stored check (SPEC §7.4.6).
+      required: [id, checked_at, success, status_code, response_time_ms, error_kind, error, attempts]
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+        checked_at:
+          type: string
+          format: date-time
+        success:
+          type: boolean
+        status_code:
+          type: [integer, 'null']
+          description: HTTP status of the last attempt; `null` when no response was received.
+        response_time_ms:
+          type: [integer, 'null']
+          minimum: 0
+        error_kind:
+          description: '`null` for a successful check.'
+          oneOf:
+            - $ref: '#/components/schemas/ErrorKind'
+            - type: 'null'
+        error:
+          type: [string, 'null']
+          maxLength: 512
+          description: Human-readable error; never contains the URL query string.
+        attempts:
+          type: integer
+          minimum: 1
+
+    Incident:
+      type: object
+      description: A period during which the site was down (SPEC §7.4.8).
+      required: [id, site_id, started_at, resolved_at, duration_seconds, cause, close_reason]
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+        site_id:
+          type: integer
+          format: int64
+          minimum: 1
+        started_at:
+          type: string
+          format: date-time
+        resolved_at:
+          type: [string, 'null']
+          format: date-time
+          description: '`null` while the incident is open.'
+        duration_seconds:
+          type: [integer, 'null']
+          minimum: 0
+          description: '`floor(resolved_at − started_at)`; `null` while open.'
+        cause:
+          type: string
+          description: '`<error_kind>: <error>` of the check that opened the incident.'
+        close_reason:
+          type: [string, 'null']
+          enum: [recovered, paused, null]
+          description: '`recovered` (site came back up), `paused` (site was disabled); `null` while open.'
+
+    UptimeStats:
+      type: object
+      description: Uptime report for `[from, to)` (SPEC §7.4.7).
+      required:
+        - site_id
+        - from
+        - to
+        - total_checks
+        - successful_checks
+        - failed_checks
+        - uptime_percent
+        - avg_response_time_ms
+        - p95_response_time_ms
+        - incident_count
+        - downtime_seconds
+      properties:
+        site_id:
+          type: integer
+          format: int64
+          minimum: 1
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        total_checks:
+          type: integer
+          minimum: 0
+        successful_checks:
+          type: integer
+          minimum: 0
+        failed_checks:
+          type: integer
+          minimum: 0
+        uptime_percent:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 100
+          description: '`round(100 × successful / total, 3)`; `null` when there are no checks.'
+        avg_response_time_ms:
+          type: [integer, 'null']
+          description: Over successful checks only; `null` if there are none.
+        p95_response_time_ms:
+          type: [integer, 'null']
+          description: '`percentile_cont(0.95)` over successful checks; `null` if there are none.'
+        incident_count:
+          type: integer
+          minimum: 0
+          description: Incidents overlapping `[from, to)`.
+        downtime_seconds:
+          type: integer
+          minimum: 0
+          description: Total overlap of incidents with `[from, to)`, rounded down.
+
+    HealthStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, ready]
+
+    SitePage:
+      description: A page of sites.
+      allOf:
+        - $ref: '#/components/schemas/PageEnvelope'
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Site'
+
+    CheckPage:
+      description: A page of checks.
+      allOf:
+        - $ref: '#/components/schemas/PageEnvelope'
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Check'
+
+    IncidentPage:
+      description: A page of incidents.
+      allOf:
+        - $ref: '#/components/schemas/PageEnvelope'
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Incident'
+
+    PageEnvelope:
+      type: object
+      description: Cursor page (SPEC §7.3).
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+        next_cursor:
+          type: [string, 'null']
+          description: Cursor of the next page; `null` on the last page.
+
+    Problem:
+      type: object
+      description: RFC 9457 problem document (SPEC §7.2).
+      required: [type, title, status, detail, code, request_id]
+      properties:
+        type:
+          type: string
+          description: Always `urn:upwatch:problem:<code>`.
+          pattern: '^urn:upwatch:problem:[a-z_]+$'
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+          description: For `500` always `Internal server error.`
+        code:
+          type: string
+          enum:
+            - invalid_json
+            - invalid_query_param
+            - invalid_cursor
+            - invalid_path_param
+            - unauthorized
+            - site_not_found
+            - route_not_found
+            - method_not_allowed
+            - site_already_exists
+            - site_limit_reached
+            - payload_too_large
+            - unsupported_media_type
+            - validation_failed
+            - internal_error
+            - not_ready
+        request_id:
+          type: [string, 'null']
+          description: The request's `X-Request-ID`.
+        errors:
+          type: array
+          description: Present only for `validation_failed`; sorted by field name.
+          items:
+            $ref: '#/components/schemas/FieldError'
+
+    FieldError:
+      type: object
+      required: [field, code, message]
+      properties:
+        field:
+          type: string
+        code:
+          type: string
+          enum:
+            - required
+            - invalid_url
+            - scheme_not_allowed
+            - address_blocked
+            - unresolvable_host
+            - too_long
+            - empty
+            - invalid_characters
+            - out_of_range
+            - timeout_budget_exceeded
+            - immutable
+            - null_not_allowed
+        message:
+          type: string
+
+  examples:
+    Site:
+      summary: A site after some checks
+      value:
+        id: 42
+        name: Example API
+        url: https://api.example.com/health
+        interval_seconds: 60
+        timeout_seconds: 10
+        enabled: true
+        status: up
+        flapping: false
+        consecutive_failures: 0
+        consecutive_successes: 17
+        status_changed_at: '2026-12-06T11:43:10.512Z'
+        last_check:
+          id: 90211
+          checked_at: '2026-12-06T12:00:01.004Z'
+          success: true
+          status_code: 200
+          response_time_ms: 132
+          error_kind: null
+          error: null
+          attempts: 1
+        next_check_at: '2026-12-06T12:01:01.004Z'
+        created_at: '2026-12-01T09:00:00.000Z'
+        updated_at: '2026-12-01T09:00:00.000Z'
+    NewSite:
+      summary: A site just created
+      value:
+        id: 42
+        name: Example API
+        url: https://api.example.com/health
+        interval_seconds: 60
+        timeout_seconds: 10
+        enabled: true
+        status: unknown
+        flapping: false
+        consecutive_failures: 0
+        consecutive_successes: 0
+        status_changed_at: null
+        last_check: null
+        next_check_at: '2026-12-01T09:00:00.000Z'
+        created_at: '2026-12-01T09:00:00.000Z'
+        updated_at: '2026-12-01T09:00:00.000Z'
+
+    InvalidJSONProblem:
+      summary: Malformed body
+      value:
+        type: urn:upwatch:problem:invalid_json
+        title: Invalid JSON
+        status: 400
+        detail: Request body contains unknown field "foo".
+        code: invalid_json
+        request_id: 9f86d081884c7d65
+    InvalidPathParamProblem:
+      summary: Bad site ID
+      value:
+        type: urn:upwatch:problem:invalid_path_param
+        title: Invalid path parameter
+        status: 400
+        detail: Path parameter "id" must be a positive integer.
+        code: invalid_path_param
+        request_id: 9f86d081884c7d65
+    InvalidQueryParamProblem:
+      summary: Bad query parameter
+      value:
+        type: urn:upwatch:problem:invalid_query_param
+        title: Invalid query parameter
+        status: 400
+        detail: Query parameter "limit" must be an integer between 1 and 200.
+        code: invalid_query_param
+        request_id: 9f86d081884c7d65
+    InvalidCursorProblem:
+      summary: Bad cursor
+      value:
+        type: urn:upwatch:problem:invalid_cursor
+        title: Invalid cursor
+        status: 400
+        detail: Query parameter "cursor" is not a cursor returned by this endpoint.
+        code: invalid_cursor
+        request_id: 9f86d081884c7d65
+
+  responses:
+    Unauthorized:
+      description: Missing or wrong bearer token (`unauthorized`). Only when `API_TOKEN` is set.
+      headers:
+        WWW-Authenticate:
+          description: Always `Bearer`.
+          schema:
+            type: string
+            const: Bearer
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            unauthorized:
+              value:
+                type: urn:upwatch:problem:unauthorized
+                title: Unauthorized
+                status: 401
+                detail: A valid bearer token is required.
+                code: unauthorized
+                request_id: 9f86d081884c7d65
+    SiteNotFound:
+      description: The site does not exist (`site_not_found`).
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            site_not_found:
+              value:
+                type: urn:upwatch:problem:site_not_found
+                title: Site not found
+                status: 404
+                detail: Site 42 does not exist.
+                code: site_not_found
+                request_id: 9f86d081884c7d65
+    InvalidJSON:
+      description: Malformed JSON, unknown field, trailing data or wrong JSON type (`invalid_json`).
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            invalid_json:
+              $ref: '#/components/examples/InvalidJSONProblem'
+    InvalidPathParam:
+      description: '`{id}` is not a positive 64-bit integer (`invalid_path_param`).'
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            invalid_path_param:
+              $ref: '#/components/examples/InvalidPathParamProblem'
+    BadPathOrJSON:
+      description: Bad `{id}` (`invalid_path_param`) or bad body (`invalid_json`).
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            invalid_path_param:
+              $ref: '#/components/examples/InvalidPathParamProblem'
+            invalid_json:
+              $ref: '#/components/examples/InvalidJSONProblem'
+    BadQueryOrCursor:
+      description: Bad query parameter (`invalid_query_param`) or cursor (`invalid_cursor`).
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            invalid_query_param:
+              $ref: '#/components/examples/InvalidQueryParamProblem'
+            invalid_cursor:
+              $ref: '#/components/examples/InvalidCursorProblem'
+    BadPathOrQuery:
+      description: Bad `{id}` (`invalid_path_param`) or query parameter (`invalid_query_param`).
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            invalid_path_param:
+              $ref: '#/components/examples/InvalidPathParamProblem'
+            invalid_query_param:
+              $ref: '#/components/examples/InvalidQueryParamProblem'
+    BadPathQueryOrCursor:
+      description: Bad `{id}` (`invalid_path_param`), query parameter (`invalid_query_param`) or cursor (`invalid_cursor`).
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            invalid_path_param:
+              $ref: '#/components/examples/InvalidPathParamProblem'
+            invalid_query_param:
+              $ref: '#/components/examples/InvalidQueryParamProblem'
+            invalid_cursor:
+              $ref: '#/components/examples/InvalidCursorProblem'
+    PayloadTooLarge:
+      description: Body larger than 64 KiB (`payload_too_large`).
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            payload_too_large:
+              value:
+                type: urn:upwatch:problem:payload_too_large
+                title: Payload too large
+                status: 413
+                detail: Request body must not exceed 65536 bytes.
+                code: payload_too_large
+                request_id: 9f86d081884c7d65
+    UnsupportedMediaType:
+      description: '`Content-Type` is not `application/json` (`unsupported_media_type`).'
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            unsupported_media_type:
+              value:
+                type: urn:upwatch:problem:unsupported_media_type
+                title: Unsupported media type
+                status: 415
+                detail: Content-Type must be application/json.
+                code: unsupported_media_type
+                request_id: 9f86d081884c7d65
+    ValidationFailed:
+      description: One or more fields are invalid (`validation_failed`); every field error is listed.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            validation_failed:
+              value:
+                type: urn:upwatch:problem:validation_failed
+                title: Validation failed
+                status: 422
+                detail: Request body has 2 invalid fields.
+                code: validation_failed
+                request_id: 9f86d081884c7d65
+                errors:
+                  - field: interval_seconds
+                    code: out_of_range
+                    message: must be between 30 and 3600
+                  - field: url
+                    code: address_blocked
+                    message: host resolves to a blocked address 10.0.0.5
+    InternalError:
+      description: Unexpected error (`internal_error`). No internals are disclosed.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            internal_error:
+              value:
+                type: urn:upwatch:problem:internal_error
+                title: Internal server error
+                status: 500
+                detail: Internal server error.
+                code: internal_error
+                request_id: 9f86d081884c7d65
