@@ -393,10 +393,10 @@ of them before the affected task starts.
   `UPDATE sites SET next_check_at = $2 WHERE id = ANY($1)`. `postgres` may import `scheduler` and `checker` for these
   types (no cycle: neither imports `postgres`).
 - **Definition of done:**
-  - [ ] Only enabled sites with `next_check_at ≤ now` are claimed, ordered by `next_check_at`, at most `limit`.
-  - [ ] Claimed rows have `next_check_at = now + interval` (AC1).
-  - [ ] Two goroutines claiming concurrently over 100 due sites claim each exactly once (AC2).
-  - [ ] Disabled sites are never claimed; `Release` resets `next_check_at`.
+  - [x] Only enabled sites with `next_check_at ≤ now` are claimed, ordered by `next_check_at`, at most `limit`.
+  - [x] Claimed rows have `next_check_at = now + interval` (AC1).
+  - [x] Two goroutines claiming concurrently over 100 due sites claim each exactly once (AC2).
+  - [x] Disabled sites are never claimed; `Release` resets `next_check_at`.
 - **Verification:** `go test -race -tags integration -run 'Claim|Release' ./internal/storage/postgres/...`
 - **Commit message:** `feat(storage): claim due sites with FOR UPDATE SKIP LOCKED`
 
