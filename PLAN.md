@@ -341,10 +341,10 @@ of them before the affected task starts.
   applies `status`/`enabled` filters with AND, keyset `id > cursor.ID`, `ORDER BY id`, `LIMIT page.Limit` (the handler
   asks for `limit+1` to detect more), and includes `LastCheck` the same way.
 - **Definition of done:**
-  - [ ] FR-1 AC3: stored defaults and `next_check_at = created_at` asserted.
-  - [ ] FR-1 AC4: duplicate URL → `ErrAlreadyExists`.
-  - [ ] FR-4 AC2: 120 sites, pages of 50/50/20 (limit 51 requested), no duplicates; filters combine with AND.
-  - [ ] `LastCheck` is nil before any check and equals the newest row after inserting checks directly (FR-5 AC2/AC3 store part).
+  - [x] FR-1 AC3: stored defaults and `next_check_at = created_at` asserted.
+  - [x] FR-1 AC4: duplicate URL → `ErrAlreadyExists`.
+  - [x] FR-4 AC2: 120 sites, pages of 50/50/20 (limit 51 requested), no duplicates; filters combine with AND.
+  - [x] `LastCheck` is nil before any check and equals the newest row after inserting checks directly (FR-5 AC2/AC3 store part).
 - **Verification:** `go test -race -tags integration -run Site ./internal/storage/postgres/...`
 - **Commit message:** `feat(storage): implement site create, get and list`
 
