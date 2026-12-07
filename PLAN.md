@@ -411,9 +411,9 @@ of them before the affected task starts.
   apply rows 1–9 of SPEC §8.4 using `≥`; on transition set `StatusChangedAt = r.CheckedAt`. `transitionsInWindow` is
   accepted and ignored until T-60.
 - **Definition of done:**
-  - [ ] Table test covers all 9 rows and both boundaries (`threshold−1`, `threshold`) for both thresholds.
-  - [ ] Streak timestamps and `StatusChangedAt` asserted; unrelated fields unchanged.
-  - [ ] Package coverage ≥ 95 %.
+  - [x] Table test covers all 9 rows and both boundaries (`threshold−1`, `threshold`) for both thresholds.
+  - [x] Streak timestamps and `StatusChangedAt` asserted; unrelated fields unchanged.
+  - [x] Package coverage ≥ 95 %.
 - **Verification:** `go test -race -cover ./internal/monitor/...`
 - **Commit message:** `feat(monitor): implement status state machine with hysteresis`
 
