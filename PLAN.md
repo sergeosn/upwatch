@@ -1005,9 +1005,9 @@ of them before the affected task starts.
   `parameters.retry_after` (30 s default); 400/401/403/404 → `PermanentError`; else retryable error. Every returned error
   text has the token replaced with `<redacted>` (path shows `bot<redacted>`).
 - **Definition of done:**
-  - [ ] FR-20 AC3: fake server receives exactly the expected JSON (decoded comparison) on `/bot<token>/sendMessage`.
-  - [ ] Cases 200, 200 with `ok:false`, 429 with/without `retry_after`, 400, 500, timeout.
-  - [ ] NFR-9: errors from a closed-port URL and a 500 response do not contain the token string.
+  - [x] FR-20 AC3: fake server receives exactly the expected JSON (decoded comparison) on `/bot<token>/sendMessage`.
+  - [x] Cases 200, 200 with `ok:false`, 429 with/without `retry_after`, 400, 500, timeout.
+  - [x] NFR-9: errors from a closed-port URL and a 500 response do not contain the token string.
 - **Verification:** `go test -race ./internal/notify/... -run Telegram`
 - **Commit message:** `feat(notify): add Telegram Bot API notifier with token redaction`
 
