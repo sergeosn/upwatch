@@ -445,10 +445,10 @@ of them before the affected task starts.
   `status_changed_at`, `last_checked_at = checked_at`, `updated_at = clock.Now()`); commit. Any error → rollback and
   return it.
 - **Definition of done:**
-  - [ ] FR-15 AC2: eval returning both counters = 1 → error; `checks` count and `sites` row unchanged.
-  - [ ] FR-7 AC4: result for a deleted or disabled site → `applied=false`, no row, no state change.
-  - [ ] FR-5 AC3: after N results, `GetSite().LastCheck.ID` is the N-th row and status/counters match.
-  - [ ] FR-15 AC1: stored `checked_at` equals `r.CheckedAt` (UTC).
+  - [x] FR-15 AC2: eval returning both counters = 1 → error; `checks` count and `sites` row unchanged.
+  - [x] FR-7 AC4: result for a deleted or disabled site → `applied=false`, no row, no state change.
+  - [x] FR-5 AC3: after N results, `GetSite().LastCheck.ID` is the N-th row and status/counters match.
+  - [x] FR-15 AC1: stored `checked_at` equals `r.CheckedAt` (UTC).
 - **Verification:** `go test -race -tags integration -run RecordResult ./internal/storage/postgres/...`
 - **Commit message:** `feat(storage): persist check results and site state in one transaction`
 
