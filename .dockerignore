@@ -1,0 +1,24 @@
+# Only go.mod, go.sum and the Go sources are needed to build the image.
+.git
+.github
+.claude
+.idea
+.vscode
+.DS_Store
+
+# Local build output and test artifacts
+bin/
+/upwatch
+coverage/
+*.out
+*.test
+
+# Secrets and local environment
+.env
+.env.*
+
+# Docs and tooling not needed for the build
+*.md
+Dockerfile
+.dockerignore
+docker-compose.yml

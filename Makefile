@@ -10,7 +10,9 @@ COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 
-.PHONY: help build run test test-integration test-e2e test-all cover cover-check lint fmt migrate-up migrate-down
+IMAGE ?= upwatch:dev
+
+.PHONY: help build run test test-integration test-e2e test-all cover cover-check lint fmt migrate-up migrate-down docker-build
 
 help: ## List available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -38,6 +40,13 @@ migrate-up: build ## Apply pending migrations (needs UPWATCH_DATABASE_URL or a c
 
 migrate-down: build ## Roll back the latest migration (needs UPWATCH_DATABASE_URL or a config file)
 	./$(BIN) migrate down
+
+docker-build: ## Build the container image (IMAGE, default upwatch:dev) with version build args
+	docker build \
+		--build-arg VERSION=$(VERSION) \
+		--build-arg COMMIT=$(COMMIT) \
+		--build-arg DATE=$(DATE) \
+		-t $(IMAGE) .
 
 cover: ## Run unit tests with coverage of ./internal/... (profile + HTML in coverage/)
 	@mkdir -p $(COVER_DIR)

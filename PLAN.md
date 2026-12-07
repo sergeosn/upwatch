@@ -642,8 +642,8 @@ of them before the affected task starts.
   `HEALTHCHECK CMD ["/upwatch","healthcheck"]`, `ENTRYPOINT ["/upwatch"]`, `CMD ["serve"]`. No `latest` tags.
   `make docker-build` passes the version build args.
 - **Definition of done:**
-  - [ ] Image builds; uncompressed size ≤ 40 MB; `.Config.User` is `65532:65532`.
-  - [ ] `docker run --rm upwatch:dev version` prints the version line; `docker run --rm upwatch:dev serve` without env exits 2 naming `DATABASE_URL`.
+  - [x] Image builds; uncompressed size ≤ 40 MB; `.Config.User` is `65532:65532`.
+  - [x] `docker run --rm upwatch:dev version` prints the version line; `docker run --rm upwatch:dev serve` without env exits 2 naming `DATABASE_URL`.
 - **Verification:** `make docker-build && docker image inspect upwatch:dev --format '{{.Size}} {{.Config.User}}'`; `docker run --rm upwatch:dev version`
 - **Commit message:** `build: add multi-stage distroless Dockerfile`
 
