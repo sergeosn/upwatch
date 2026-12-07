@@ -59,7 +59,25 @@ type Config struct {
 
 	SSRFAllowPrivate bool // SSRF_ALLOW_PRIVATE (dev/tests only)
 
+	TelegramBotToken string        // TELEGRAM_BOT_TOKEN (secret); empty with TELEGRAM_CHAT_ID = log notifier
+	TelegramChatID   string        // TELEGRAM_CHAT_ID
+	TelegramAPIURL   string        // TELEGRAM_API_URL
+	TelegramTimeout  time.Duration // TELEGRAM_TIMEOUT
+
+	NotifyPollInterval time.Duration // NOTIFY_POLL_INTERVAL
+	NotifyBackoffBase  time.Duration // NOTIFY_BACKOFF_BASE
+	NotifyBackoffMax   time.Duration // NOTIFY_BACKOFF_MAX
+	NotifyMaxAttempts  int           // NOTIFY_MAX_ATTEMPTS
+	NotifyMaxAge       time.Duration // NOTIFY_MAX_AGE
+
 	ShutdownTimeout time.Duration // SHUTDOWN_TIMEOUT
+}
+
+// TelegramEnabled reports whether notifications go to Telegram: both
+// TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set. Otherwise the log notifier
+// is used (FR-23); Validate rejects exactly one of the two being set.
+func (c Config) TelegramEnabled() bool {
+	return c.TelegramBotToken != "" && c.TelegramChatID != ""
 }
 
 // Defaults returns the built-in default configuration (SPEC §11).
@@ -225,6 +243,19 @@ func registry() []key {
 
 		// Disables the SSRF guard (FR-3, FR-14); any bool is valid.
 		boolKey("SSRF_ALLOW_PRIVATE", false, func(c *Config) *bool { return &c.SSRFAllowPrivate }),
+
+		// Notifications (SPEC §9). Token and chat are set together or not at
+		// all (see crossKeyRules); both empty selects the log notifier (FR-23).
+		secretKey(stringKey("TELEGRAM_BOT_TOKEN", "", func(c *Config) *string { return &c.TelegramBotToken }), nil),
+		stringKey("TELEGRAM_CHAT_ID", "", func(c *Config) *string { return &c.TelegramChatID }, emptyOr(chatID)),
+		stringKey("TELEGRAM_API_URL", "https://api.telegram.org", func(c *Config) *string { return &c.TelegramAPIURL }, httpURL),
+		durationKey("TELEGRAM_TIMEOUT", 10*time.Second, func(c *Config) *time.Duration { return &c.TelegramTimeout }, between(time.Second, time.Minute)),
+		durationKey("NOTIFY_POLL_INTERVAL", time.Second, func(c *Config) *time.Duration { return &c.NotifyPollInterval }, between(100*time.Millisecond, time.Minute)),
+		durationKey("NOTIFY_BACKOFF_BASE", 5*time.Second, func(c *Config) *time.Duration { return &c.NotifyBackoffBase }, between(100*time.Millisecond, time.Minute)),
+		// ">= NOTIFY_BACKOFF_BASE" is a cross-key rule.
+		durationKey("NOTIFY_BACKOFF_MAX", 5*time.Minute, func(c *Config) *time.Duration { return &c.NotifyBackoffMax }),
+		intKey("NOTIFY_MAX_ATTEMPTS", 20, func(c *Config) *int { return &c.NotifyMaxAttempts }, between(1, 100)),
+		durationKey("NOTIFY_MAX_AGE", 24*time.Hour, func(c *Config) *time.Duration { return &c.NotifyMaxAge }, between(time.Minute, 168*time.Hour)),
 
 		durationKey("SHUTDOWN_TIMEOUT", 30*time.Second, func(c *Config) *time.Duration { return &c.ShutdownTimeout }, between(time.Second, 5*time.Minute)),
 	}

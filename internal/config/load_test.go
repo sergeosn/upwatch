@@ -85,6 +85,15 @@ func TestDefaults(t *testing.T) {
 		FlapThreshold:         4,
 		FlapWindow:            30 * time.Minute,
 		SSRFAllowPrivate:      false,
+		TelegramBotToken:      "",
+		TelegramChatID:        "",
+		TelegramAPIURL:        "https://api.telegram.org",
+		TelegramTimeout:       10 * time.Second,
+		NotifyPollInterval:    time.Second,
+		NotifyBackoffBase:     5 * time.Second,
+		NotifyBackoffMax:      5 * time.Minute,
+		NotifyMaxAttempts:     20,
+		NotifyMaxAge:          24 * time.Hour,
 		ShutdownTimeout:       30 * time.Second,
 	}
 	if got := Defaults(); got != want {
@@ -113,8 +122,8 @@ func TestRegistryCoversEveryFieldOnce(t *testing.T) {
 
 	// Each key must write a distinct field: setting every key from a zero
 	// Config must leave no field at its zero value (all defaults are non-zero
-	// except DATABASE_URL and SSRF_ALLOW_PRIVATE, which are set explicitly here
-	// through their keys' setters).
+	// except DATABASE_URL, SSRF_ALLOW_PRIVATE and the Telegram token and chat,
+	// which are set explicitly here through their keys' setters).
 	var c Config
 	for _, k := range keys {
 		k.setDefault(&c)
@@ -125,6 +134,10 @@ func TestRegistryCoversEveryFieldOnce(t *testing.T) {
 			}
 		case "SSRF_ALLOW_PRIVATE":
 			if err := k.set(&c, "true"); err != nil {
+				t.Fatal(err)
+			}
+		case "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID":
+			if err := k.set(&c, "x"); err != nil {
 				t.Fatal(err)
 			}
 		}

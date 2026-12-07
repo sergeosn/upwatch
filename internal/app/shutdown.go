@@ -43,13 +43,18 @@ type shutdownSteps struct {
 	pool          checkPool
 	server        httpServer
 	waitServer    func()
-	closeStore    func()
+	// stopDispatcher cancels the dispatcher's context; it finishes the send in
+	// progress (bounded by TELEGRAM_TIMEOUT) and commits its outcome before
+	// waitDispatcher returns.
+	stopDispatcher func()
+	waitDispatcher func()
+	closeStore     func()
 }
 
-// run performs SPEC §12.2 steps 1–4 and 7 under one deadline computed once
-// from timeout. Steps 5–6 (retention, dispatcher) arrive with those
-// components. It returns ErrShutdownTimeout if any step ran past the
-// deadline; every step is attempted regardless.
+// run performs SPEC §12.2 steps 1–4, 6 and 7 under one deadline computed
+// once from timeout. Step 5 (retention) arrives with that component. It
+// returns ErrShutdownTimeout if any step ran past the deadline; every step
+// is attempted regardless.
 func (s shutdownSteps) run(ctx context.Context) error {
 	// Detached from ctx: the caller's cancellation is what started the shutdown.
 	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.timeout)
@@ -87,6 +92,13 @@ func (s shutdownSteps) run(ctx context.Context) error {
 	}
 	if !waitWithin(dctx, s.waitServer) {
 		exceeded = true
+	}
+
+	// Step 6: stop the dispatcher after its current send (FR-33).
+	s.stopDispatcher()
+	if !waitWithin(dctx, s.waitDispatcher) {
+		exceeded = true
+		s.logger.ErrorContext(ctx, "notification dispatcher did not stop before the shutdown deadline")
 	}
 
 	// Step 7: release the database.

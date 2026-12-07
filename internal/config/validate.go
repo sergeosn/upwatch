@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -113,6 +115,39 @@ func crossKeyRules() []crossRule {
 				return nil
 			},
 		},
+		{
+			key:  "NOTIFY_BACKOFF_MAX",
+			deps: []string{"NOTIFY_BACKOFF_MAX", "NOTIFY_BACKOFF_BASE"},
+			check: func(c Config) error {
+				if c.NotifyBackoffMax < c.NotifyBackoffBase {
+					return fmt.Errorf("value %s: must be >= NOTIFY_BACKOFF_BASE (%s)", c.NotifyBackoffMax, c.NotifyBackoffBase)
+				}
+				return nil
+			},
+		},
+		// FR-23 AC2: the Telegram token and chat are set together or not at
+		// all. The issue is reported against the missing one; the token is
+		// never echoed.
+		{
+			key:  "TELEGRAM_BOT_TOKEN",
+			deps: []string{"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"},
+			check: func(c Config) error {
+				if c.TelegramBotToken == "" && c.TelegramChatID != "" {
+					return errors.New("is required when TELEGRAM_CHAT_ID is set (set both, or neither for the log notifier)")
+				}
+				return nil
+			},
+		},
+		{
+			key:  "TELEGRAM_CHAT_ID",
+			deps: []string{"TELEGRAM_CHAT_ID", "TELEGRAM_BOT_TOKEN"},
+			check: func(c Config) error {
+				if c.TelegramChatID == "" && c.TelegramBotToken != "" {
+					return errors.New("is required when TELEGRAM_BOT_TOKEN is set (set both, or neither for the log notifier)")
+				}
+				return nil
+			},
+		},
 	}
 }
 
@@ -145,6 +180,43 @@ func hostPort(s string) error {
 		return errors.New("must be host:port: missing port")
 	}
 	return nil
+}
+
+// httpURL accepts an absolute http or https URL with a host.
+func httpURL(s string) error {
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("must be an absolute http(s) URL")
+	}
+	return nil
+}
+
+// chatID accepts a Telegram chat id: an integer (negative for groups and
+// channels) or @channelname (a letter, then 4–31 letters, digits or
+// underscores).
+func chatID(s string) error {
+	if _, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return nil
+	}
+	if name, ok := strings.CutPrefix(s, "@"); ok && validChannelName(name) {
+		return nil
+	}
+	return errors.New("must be an integer or @channelname")
+}
+
+func validChannelName(name string) bool {
+	if len(name) < 5 || len(name) > 32 {
+		return false
+	}
+	for i, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z':
+		case i > 0 && (r >= '0' && r <= '9' || r == '_'):
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func positive(d time.Duration) error {
@@ -190,6 +262,16 @@ func zeroOr[T cmp.Ordered](r rule[T]) rule[T] {
 			return fmt.Errorf("must be 0 (off) or %w", err)
 		}
 		return nil
+	}
+}
+
+// emptyOr accepts "" (not set) and otherwise applies r.
+func emptyOr(r rule[string]) rule[string] {
+	return func(s string) error {
+		if s == "" {
+			return nil
+		}
+		return r(s)
 	}
 }
 

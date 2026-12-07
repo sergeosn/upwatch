@@ -56,5 +56,21 @@ flap_window: 30m
 # (loopback, private, link-local, ...). Dev/tests only; logs a WARN at startup.
 ssrf_allow_private: false
 
+# Notifications (Telegram). Set telegram_bot_token and telegram_chat_id
+# together (chat: integer id or @channelname); leave both empty to write
+# notifications to the log instead (FR-23). Prefer setting the token with
+# UPWATCH_TELEGRAM_BOT_TOKEN so it stays out of this file.
+telegram_bot_token: ""
+telegram_chat_id: ""
+telegram_api_url: https://api.telegram.org
+telegram_timeout: 10s
+# Delivery: poll interval when idle (100ms-1m), retry backoff base (100ms-1m)
+# and cap (>= base), attempts before failing (1-100), maximum age (1m-168h)
+notify_poll_interval: 1s
+notify_backoff_base: 5s
+notify_backoff_max: 5m
+notify_max_attempts: 20
+notify_max_age: 24h
+
 # Graceful shutdown deadline
 shutdown_timeout: 30s

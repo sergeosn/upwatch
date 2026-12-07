@@ -93,19 +93,22 @@ func (s fakeServer) Close() error {
 // newSteps wires a shutdown sequence to fakes that record every step.
 func newSteps(rec *recorder, pool *fakePool, logs *syncBuffer, timeout time.Duration) shutdownSteps {
 	return shutdownSteps{
-		timeout:       timeout,
-		logger:        slog.New(slog.NewJSONHandler(logs, nil)),
-		markNotReady:  func() { rec.add("not ready") },
-		stopScheduler: func() { rec.add("stop scheduler") },
-		waitScheduler: func() { rec.add("scheduler done") },
-		pool:          pool,
-		server:        fakeServer{rec: rec},
-		waitServer:    func() { rec.add("server done") },
-		closeStore:    func() { rec.add("store closed") },
+		timeout:        timeout,
+		logger:         slog.New(slog.NewJSONHandler(logs, nil)),
+		markNotReady:   func() { rec.add("not ready") },
+		stopScheduler:  func() { rec.add("stop scheduler") },
+		waitScheduler:  func() { rec.add("scheduler done") },
+		pool:           pool,
+		server:         fakeServer{rec: rec},
+		waitServer:     func() { rec.add("server done") },
+		stopDispatcher: func() { rec.add("stop dispatcher") },
+		waitDispatcher: func() { rec.add("dispatcher done") },
+		closeStore:     func() { rec.add("store closed") },
 	}
 }
 
-// SPEC §12.2: steps 1–4 and 7 run in order; nothing is cancelled when the
+// SPEC §12.2: steps 1–4, 6 and 7 run in order (the dispatcher stops after
+// the HTTP server and before the store is closed); nothing is cancelled when the
 // checks finish in time.
 func TestShutdownStepsRunInOrder(t *testing.T) {
 	t.Parallel()
@@ -131,6 +134,7 @@ func TestShutdownStepsRunInOrder(t *testing.T) {
 			"not ready", "stop scheduler", "scheduler done",
 			"pool close", "checks done",
 			"server shutdown", "server done",
+			"stop dispatcher", "dispatcher done",
 			"store closed",
 		}
 		if got := rec.list(); !slices.Equal(got, want) {
@@ -168,6 +172,7 @@ func TestShutdownCancelsHungCheckBeforeDeadline(t *testing.T) {
 			"not ready", "stop scheduler", "scheduler done",
 			"pool close", "cancel in-flight", "checks done",
 			"server shutdown", "server done",
+			"stop dispatcher", "dispatcher done",
 			"store closed",
 		}
 		if got := rec.list(); !slices.Equal(got, want) {
@@ -200,11 +205,13 @@ func TestShutdownTimeoutWhenDeadlineExceeded(t *testing.T) {
 			"not ready", "stop scheduler", "scheduler done",
 			"pool close", "cancel in-flight",
 			"server shutdown", "server close",
+			"stop dispatcher",
 			"store closed",
 		}
-		// Past the deadline the server waiter may still be running when the
-		// store is closed, so its event has no fixed position.
-		got := slices.DeleteFunc(rec.list(), func(e string) bool { return e == "server done" })
+		// Past the deadline the server and dispatcher waiters may still be
+		// running when the store is closed, so their events have no fixed
+		// position.
+		got := slices.DeleteFunc(rec.list(), func(e string) bool { return e == "server done" || e == "dispatcher done" })
 		if !slices.Equal(got, want) {
 			t.Errorf("steps = %q, want %q", got, want)
 		}
@@ -241,6 +248,74 @@ func TestShutdownStuckScheduler(t *testing.T) {
 		}
 		if out := logs.String(); !strings.Contains(out, `"msg":"unstarted jobs were not released"`) {
 			t.Errorf("lost jobs not logged:\n%s", out)
+		}
+		close(unblock)
+		synctest.Wait()
+	})
+}
+
+// SPEC §12.2 step 6: the shutdown waits for the dispatcher's current send; a
+// send that finishes in time keeps the shutdown in time, and the store is
+// closed only afterwards.
+func TestShutdownWaitsForDispatcherSend(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		rec := &recorder{}
+		pool := newFakePool(rec, true)
+		pool.finish()
+		var logs syncBuffer
+		steps := newSteps(rec, pool, &logs, 5*time.Second)
+		stopped := make(chan struct{})
+		steps.stopDispatcher = func() {
+			rec.add("stop dispatcher")
+			close(stopped)
+		}
+		steps.waitDispatcher = func() {
+			<-stopped
+			time.Sleep(2 * time.Second) // the send in progress
+			rec.add("dispatcher done")
+		}
+
+		start := time.Now()
+		if err := steps.run(t.Context()); err != nil {
+			t.Fatalf("run = %v, want nil", err)
+		}
+		if elapsed := time.Since(start); elapsed != 2*time.Second {
+			t.Errorf("shutdown took %v, want 2s (the send)", elapsed)
+		}
+		got := rec.list()
+		if want := []string{"server done", "stop dispatcher", "dispatcher done", "store closed"}; !slices.Equal(got[len(got)-4:], want) {
+			t.Errorf("steps = %q, want them to end with %q", got, want)
+		}
+	})
+}
+
+// A dispatcher that does not stop before the deadline makes the shutdown
+// return ErrShutdownTimeout at the deadline; the store is still closed.
+func TestShutdownStuckDispatcher(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = 2 * time.Second
+		rec := &recorder{}
+		pool := newFakePool(rec, true)
+		pool.finish()
+		var logs syncBuffer
+		steps := newSteps(rec, pool, &logs, timeout)
+		unblock := make(chan struct{})
+		steps.waitDispatcher = func() { <-unblock }
+
+		start := time.Now()
+		if err := steps.run(t.Context()); !errors.Is(err, ErrShutdownTimeout) {
+			t.Fatalf("run = %v, want ErrShutdownTimeout", err)
+		}
+		if elapsed := time.Since(start); elapsed != timeout {
+			t.Errorf("shutdown took %v, want %v", elapsed, timeout)
+		}
+		if got := rec.list(); got[len(got)-1] != "store closed" {
+			t.Errorf("last step = %q, want store closed", got[len(got)-1])
+		}
+		if out := logs.String(); !strings.Contains(out, `"msg":"notification dispatcher did not stop before the shutdown deadline"`) {
+			t.Errorf("stuck dispatcher not logged:\n%s", out)
 		}
 		close(unblock)
 		synctest.Wait()

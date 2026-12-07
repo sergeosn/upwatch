@@ -1056,9 +1056,9 @@ of them before the affected task starts.
   - `app` selects the notifier: Telegram when token and chat are set, otherwise `LogNotifier`. Start the dispatcher in
     its own goroutine; during shutdown stop it after its current send (SPEC §12.2 step 6), before closing the pool.
 - **Definition of done:**
-  - [ ] Validation tests for every new rule; summary test asserts the token is absent; examples test passes.
-  - [ ] Integration test: with Telegram unset, a pending row inserted directly is marked `sent` and the `notification` log line appears.
-  - [ ] Shutdown order test updated (dispatcher stops after HTTP server shutdown).
+  - [x] Validation tests for every new rule; summary test asserts the token is absent; examples test passes.
+  - [x] Integration test: with Telegram unset, a pending row inserted directly is marked `sent` and the `notification` log line appears.
+  - [x] Shutdown order test updated (dispatcher stops after HTTP server shutdown).
 - **Verification:** `go test -race ./internal/config/...`; `go test -race -tags integration ./internal/app/...`
 - **Commit message:** `feat(app): run the notification dispatcher with Telegram or log notifier`
 

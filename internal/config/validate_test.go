@@ -191,6 +191,70 @@ func TestValidateRules(t *testing.T) {
 		{"FLAP_WINDOW below", func(c *Config) { c.FlapWindow = time.Minute - time.Millisecond }, []string{"FLAP_WINDOW"}},
 		{"FLAP_WINDOW above", func(c *Config) { c.FlapWindow = 24*time.Hour + time.Second }, []string{"FLAP_WINDOW"}},
 
+		// TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID: both or neither (FR-23 AC2).
+		{"Telegram both empty", func(c *Config) { c.TelegramBotToken, c.TelegramChatID = "", "" }, nil},
+		{"Telegram both set", func(c *Config) { c.TelegramBotToken, c.TelegramChatID = "123:abc", "-100123" }, nil},
+		{"Telegram token only", func(c *Config) { c.TelegramBotToken = "123:abc" }, []string{"TELEGRAM_CHAT_ID"}},
+		{"Telegram chat only", func(c *Config) { c.TelegramChatID = "-100123" }, []string{"TELEGRAM_BOT_TOKEN"}},
+		{"Telegram token with invalid chat", func(c *Config) { c.TelegramBotToken, c.TelegramChatID = "123:abc", "chat" }, []string{"TELEGRAM_CHAT_ID"}},
+
+		// TELEGRAM_CHAT_ID: integer or @channelname.
+		{"TELEGRAM_CHAT_ID positive", func(c *Config) { c.TelegramBotToken, c.TelegramChatID = "t", "123456789" }, nil},
+		{"TELEGRAM_CHAT_ID negative", func(c *Config) { c.TelegramBotToken, c.TelegramChatID = "t", "-1001234567890" }, nil},
+		{"TELEGRAM_CHAT_ID channel min", func(c *Config) { c.TelegramBotToken, c.TelegramChatID = "t", "@abcde" }, nil},
+		{"TELEGRAM_CHAT_ID channel max", func(c *Config) { c.TelegramBotToken, c.TelegramChatID = "t", "@a"+strings.Repeat("b_9", 10)+"c" }, nil},
+		{"TELEGRAM_CHAT_ID channel too short", func(c *Config) { c.TelegramBotToken, c.TelegramChatID = "t", "@abcd" }, []string{"TELEGRAM_CHAT_ID"}},
+		{"TELEGRAM_CHAT_ID channel too long", func(c *Config) { c.TelegramBotToken, c.TelegramChatID = "t", "@"+strings.Repeat("a", 33) }, []string{"TELEGRAM_CHAT_ID"}},
+		{"TELEGRAM_CHAT_ID channel starts with digit", func(c *Config) { c.TelegramBotToken, c.TelegramChatID = "t", "@1abcde" }, []string{"TELEGRAM_CHAT_ID"}},
+		{"TELEGRAM_CHAT_ID channel bad char", func(c *Config) { c.TelegramBotToken, c.TelegramChatID = "t", "@abc-de" }, []string{"TELEGRAM_CHAT_ID"}},
+		{"TELEGRAM_CHAT_ID bare @", func(c *Config) { c.TelegramBotToken, c.TelegramChatID = "t", "@" }, []string{"TELEGRAM_CHAT_ID"}},
+		{"TELEGRAM_CHAT_ID name without @", func(c *Config) { c.TelegramBotToken, c.TelegramChatID = "t", "channel" }, []string{"TELEGRAM_CHAT_ID"}},
+		{"TELEGRAM_CHAT_ID decimal", func(c *Config) { c.TelegramBotToken, c.TelegramChatID = "t", "1.5" }, []string{"TELEGRAM_CHAT_ID"}},
+		{"TELEGRAM_CHAT_ID spaces", func(c *Config) { c.TelegramBotToken, c.TelegramChatID = "t", " 123" }, []string{"TELEGRAM_CHAT_ID"}},
+
+		// TELEGRAM_API_URL: absolute http(s) URL.
+		{"TELEGRAM_API_URL https", func(c *Config) { c.TelegramAPIURL = "https://api.telegram.org" }, nil},
+		{"TELEGRAM_API_URL http with port and path", func(c *Config) { c.TelegramAPIURL = "http://127.0.0.1:8081/tg/" }, nil},
+		{"TELEGRAM_API_URL empty", func(c *Config) { c.TelegramAPIURL = "" }, []string{"TELEGRAM_API_URL"}},
+		{"TELEGRAM_API_URL relative", func(c *Config) { c.TelegramAPIURL = "/api" }, []string{"TELEGRAM_API_URL"}},
+		{"TELEGRAM_API_URL no host", func(c *Config) { c.TelegramAPIURL = "https://" }, []string{"TELEGRAM_API_URL"}},
+		{"TELEGRAM_API_URL other scheme", func(c *Config) { c.TelegramAPIURL = "ftp://api.telegram.org" }, []string{"TELEGRAM_API_URL"}},
+		{"TELEGRAM_API_URL unparsable", func(c *Config) { c.TelegramAPIURL = "http://[::1" }, []string{"TELEGRAM_API_URL"}},
+
+		// TELEGRAM_TIMEOUT: 1s–60s.
+		{"TELEGRAM_TIMEOUT min", func(c *Config) { c.TelegramTimeout = time.Second }, nil},
+		{"TELEGRAM_TIMEOUT max", func(c *Config) { c.TelegramTimeout = time.Minute }, nil},
+		{"TELEGRAM_TIMEOUT below", func(c *Config) { c.TelegramTimeout = time.Second - time.Millisecond }, []string{"TELEGRAM_TIMEOUT"}},
+		{"TELEGRAM_TIMEOUT above", func(c *Config) { c.TelegramTimeout = time.Minute + time.Millisecond }, []string{"TELEGRAM_TIMEOUT"}},
+
+		// NOTIFY_POLL_INTERVAL / NOTIFY_BACKOFF_BASE: 100ms–1m.
+		{"NOTIFY_POLL_INTERVAL min", func(c *Config) { c.NotifyPollInterval = 100 * time.Millisecond }, nil},
+		{"NOTIFY_POLL_INTERVAL max", func(c *Config) { c.NotifyPollInterval = time.Minute }, nil},
+		{"NOTIFY_POLL_INTERVAL below", func(c *Config) { c.NotifyPollInterval = 99 * time.Millisecond }, []string{"NOTIFY_POLL_INTERVAL"}},
+		{"NOTIFY_POLL_INTERVAL above", func(c *Config) { c.NotifyPollInterval = time.Minute + time.Millisecond }, []string{"NOTIFY_POLL_INTERVAL"}},
+		{"NOTIFY_BACKOFF_BASE min", func(c *Config) { c.NotifyBackoffBase = 100 * time.Millisecond }, nil},
+		{"NOTIFY_BACKOFF_BASE max", func(c *Config) { c.NotifyBackoffBase = time.Minute }, nil},
+		{"NOTIFY_BACKOFF_BASE below", func(c *Config) { c.NotifyBackoffBase = 99 * time.Millisecond }, []string{"NOTIFY_BACKOFF_BASE"}},
+		{"NOTIFY_BACKOFF_BASE above", func(c *Config) { c.NotifyBackoffBase = time.Minute + time.Millisecond }, []string{"NOTIFY_BACKOFF_BASE"}},
+
+		// NOTIFY_BACKOFF_MAX: >= NOTIFY_BACKOFF_BASE.
+		{"NOTIFY_BACKOFF_MAX = base", func(c *Config) { c.NotifyBackoffMax = c.NotifyBackoffBase }, nil},
+		{"NOTIFY_BACKOFF_MAX below base", func(c *Config) { c.NotifyBackoffMax = c.NotifyBackoffBase - time.Millisecond }, []string{"NOTIFY_BACKOFF_MAX"}},
+		{"NOTIFY_BACKOFF_MAX zero", func(c *Config) { c.NotifyBackoffMax = 0 }, []string{"NOTIFY_BACKOFF_MAX"}},
+		{"NOTIFY_BACKOFF_MAX skipped when base is invalid", func(c *Config) {
+			c.NotifyBackoffBase, c.NotifyBackoffMax = 2*time.Minute, time.Minute
+		}, []string{"NOTIFY_BACKOFF_BASE"}},
+
+		// NOTIFY_MAX_ATTEMPTS: 1–100. NOTIFY_MAX_AGE: 1m–168h.
+		{"NOTIFY_MAX_ATTEMPTS min", func(c *Config) { c.NotifyMaxAttempts = 1 }, nil},
+		{"NOTIFY_MAX_ATTEMPTS max", func(c *Config) { c.NotifyMaxAttempts = 100 }, nil},
+		{"NOTIFY_MAX_ATTEMPTS below", func(c *Config) { c.NotifyMaxAttempts = 0 }, []string{"NOTIFY_MAX_ATTEMPTS"}},
+		{"NOTIFY_MAX_ATTEMPTS above", func(c *Config) { c.NotifyMaxAttempts = 101 }, []string{"NOTIFY_MAX_ATTEMPTS"}},
+		{"NOTIFY_MAX_AGE min", func(c *Config) { c.NotifyMaxAge = time.Minute }, nil},
+		{"NOTIFY_MAX_AGE max", func(c *Config) { c.NotifyMaxAge = 168 * time.Hour }, nil},
+		{"NOTIFY_MAX_AGE below", func(c *Config) { c.NotifyMaxAge = time.Minute - time.Millisecond }, []string{"NOTIFY_MAX_AGE"}},
+		{"NOTIFY_MAX_AGE above", func(c *Config) { c.NotifyMaxAge = 168*time.Hour + time.Second }, []string{"NOTIFY_MAX_AGE"}},
+
 		// SHUTDOWN_TIMEOUT: 1s–5m.
 		{"SHUTDOWN_TIMEOUT min", func(c *Config) { c.ShutdownTimeout = time.Second }, nil},
 		{"SHUTDOWN_TIMEOUT max", func(c *Config) { c.ShutdownTimeout = 5 * time.Minute }, nil},
@@ -415,6 +479,91 @@ func TestSummaryRedactsDatabasePassword(t *testing.T) {
 				t.Errorf("database_url = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// NFR-9 (Telegram token): the summary masks TELEGRAM_BOT_TOKEN, and the
+// "set together" error does not echo it.
+func TestSummaryMasksTelegramToken(t *testing.T) {
+	t.Parallel()
+
+	// Built at run time so no literal looks like a credential (gosec G101).
+	token := strings.Join([]string{"123456", "AAHs3cretT0ken"}, ":")
+	c := validConfig()
+	c.TelegramBotToken, c.TelegramChatID = token, "-100123"
+
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).LogAttrs(context.Background(), slog.LevelInfo, "starting", c.Summary()...)
+	if strings.Contains(buf.String(), token) || strings.Contains(buf.String(), "AAHs3cretT0ken") {
+		t.Errorf("log line contains the bot token: %s", buf.String())
+	}
+	got := map[string]string{}
+	for _, a := range c.Summary() {
+		got[a.Key] = a.Value.String()
+	}
+	if got["telegram_bot_token"] != redactedValue {
+		t.Errorf("telegram_bot_token = %q, want %q", got["telegram_bot_token"], redactedValue)
+	}
+	if got["telegram_chat_id"] != "-100123" {
+		t.Errorf("telegram_chat_id = %q, want -100123", got["telegram_chat_id"])
+	}
+
+	c.TelegramChatID = ""
+	err := Validate(c)
+	if keys := issueKeys(t, err); !reflect.DeepEqual(keys, []string{"TELEGRAM_CHAT_ID"}) {
+		t.Fatalf("issue keys = %v, want [TELEGRAM_CHAT_ID]", keys)
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Errorf("error %q echoes the bot token", err)
+	}
+}
+
+// FR-23 AC2 through Load: exactly one Telegram setting in the environment is
+// a configuration error (exit code 2 in the CLI); both or neither is valid.
+func TestLoadTelegramPair(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		env  map[string]string
+		want []string
+	}{
+		{"neither", map[string]string{}, nil},
+		{"both", map[string]string{"UPWATCH_TELEGRAM_BOT_TOKEN": "t", "UPWATCH_TELEGRAM_CHAT_ID": "@upwatch_alerts"}, nil},
+		{"token only", map[string]string{"UPWATCH_TELEGRAM_BOT_TOKEN": "t"}, []string{"TELEGRAM_CHAT_ID"}},
+		{"chat only", map[string]string{"UPWATCH_TELEGRAM_CHAT_ID": "42"}, []string{"TELEGRAM_BOT_TOKEN"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tt.env["UPWATCH_DATABASE_URL"] = testDSN
+			cfg, err := Load(LoadOptions{LookupEnv: envMap(tt.env)})
+			if got := issueKeys(t, err); !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("issue keys = %v, want %v (error: %v)", got, tt.want, err)
+			}
+			if err == nil && cfg.TelegramEnabled() != (len(tt.env) == 3) {
+				t.Errorf("TelegramEnabled() = %v with env %v", cfg.TelegramEnabled(), tt.env)
+			}
+		})
+	}
+}
+
+func TestTelegramEnabled(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		token, chat string
+		want        bool
+	}{
+		{"", "", false},
+		{"t", "", false},
+		{"", "1", false},
+		{"t", "1", true},
+	} {
+		c := Config{TelegramBotToken: tt.token, TelegramChatID: tt.chat}
+		if got := c.TelegramEnabled(); got != tt.want {
+			t.Errorf("TelegramEnabled(token=%q, chat=%q) = %v, want %v", tt.token, tt.chat, got, tt.want)
+		}
 	}
 }
 

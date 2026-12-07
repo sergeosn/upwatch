@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -282,6 +283,111 @@ func TestRunSSRFAllowPrivate(t *testing.T) {
 				t.Errorf("SSRF WARN logged = %t, want %t\n%s", warned, tt.allowPrivate, logs.String())
 			}
 		})
+	}
+}
+
+// FR-23 AC1, FR-20, SPEC §12.1: with TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID
+// unset, Run starts the dispatcher with the log notifier: a pending
+// notification inserted directly is marked sent (attempts 1, sent_at set)
+// and one INFO line msg="notification" with kind, site_id and text is
+// logged by component=notifier.
+func TestRunDeliversPendingNotificationToLog(t *testing.T) {
+	testDB.Reset(t)
+
+	cfg := config.Defaults()
+	cfg.DatabaseURL = testDB.DSN()
+	cfg.MigrateOnStart = true
+	cfg.HTTPAddr = "127.0.0.1:0"
+	cfg.NotifyPollInterval = 100 * time.Millisecond
+	cfg.ShutdownTimeout = 10 * time.Second
+	if cfg.TelegramEnabled() {
+		t.Fatal("defaults enable Telegram; want the log notifier")
+	}
+
+	var logs syncBuffer
+	started := make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	errc := make(chan error, 1)
+	go func() {
+		errc <- Run(ctx, cfg, testInfo, WithLogWriter(&logs),
+			WithStartedHook(func(net.Addr) { close(started) }))
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-errc:
+			if err != nil {
+				t.Errorf("Run = %v, want nil", err)
+			}
+		case <-time.After(cfg.ShutdownTimeout + 5*time.Second):
+			t.Error("Run did not return after cancel")
+		}
+		if t.Failed() {
+			t.Logf("service logs:\n%s", logs.String())
+		}
+	})
+	select {
+	case <-started:
+	case err := <-errc:
+		t.Fatalf("Run returned early: %v", err)
+	case <-time.After(time.Minute):
+		t.Fatal("service did not start")
+	}
+
+	conn, err := pgx.Connect(t.Context(), testDB.DSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+
+	// A disabled site, so no check runs and only the inserted row exists.
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	const text = "🔴 <b>DOWN</b> · target"
+	var siteID, id int64
+	if err := conn.QueryRow(t.Context(),
+		`INSERT INTO sites (name, url, interval_seconds, timeout_seconds, enabled, next_check_at, created_at, updated_at)
+		 VALUES ('target', 'https://example.com/', 60, 5, false, $1, $1, $1) RETURNING id`, now).Scan(&siteID); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.QueryRow(t.Context(),
+		`INSERT INTO notifications (site_id, kind, message, state, next_attempt_at, created_at)
+		 VALUES ($1, 'down', $2, 'pending', $3, $3) RETURNING id`, siteID, text, now).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		state    string
+		attempts int
+		sentAt   *time.Time
+	)
+	waitFor(t, 10*time.Second, "the notification to be sent", func() bool {
+		err := conn.QueryRow(t.Context(),
+			`SELECT state, attempts, sent_at FROM notifications WHERE id = $1`, id).Scan(&state, &attempts, &sentAt)
+		return err == nil && state == "sent"
+	})
+	if attempts != 1 || sentAt == nil {
+		t.Errorf("stored attempts=%d sent_at=%v, want 1 and a time", attempts, sentAt)
+	}
+
+	var line map[string]any
+	waitFor(t, 5*time.Second, `the "notification" log line`, func() bool {
+		for _, l := range strings.Split(logs.String(), "\n") {
+			var m map[string]any
+			if json.Unmarshal([]byte(l), &m) == nil && m["msg"] == "notification" {
+				line = m
+				return true
+			}
+		}
+		return false
+	})
+	want := map[string]any{
+		"level": "INFO", "component": "notifier", "kind": "down",
+		"site_id": float64(siteID), "text": text,
+	}
+	for k, v := range want {
+		if line[k] != v {
+			t.Errorf("notification log %s = %v, want %v (line %v)", k, line[k], v, line)
+		}
 	}
 }
 

@@ -40,6 +40,7 @@ type store interface {
 	httpapi.SiteRepository
 	httpapi.HistoryRepository
 	httpapi.Readiness
+	notify.Outbox
 	Close()
 }
 
@@ -110,18 +111,21 @@ func Run(ctx context.Context, cfg config.Config, info BuildInfo, opts ...Option)
 	runCtx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 
-	// The scheduler gets its own context so the shutdown decides when it
-	// stops (SPEC §12.2 step 2).
+	// The scheduler and the dispatcher get their own contexts so the
+	// shutdown decides when they stop (SPEC §12.2 steps 2 and 6).
 	schedCtx, stopScheduler := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopScheduler()
+	dispatchCtx, stopDispatcher := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopDispatcher()
 
-	var schedWG, serverWG sync.WaitGroup
+	var schedWG, serverWG, dispatchWG sync.WaitGroup
 	c.pool.Start()
 	schedWG.Go(func() {
 		if err := c.scheduler.Run(schedCtx); err != nil {
 			logger.ErrorContext(schedCtx, "scheduler stopped with an error", slog.String("error", err.Error()))
 		}
 	})
+	dispatchWG.Go(func() { c.dispatcher.Run(dispatchCtx) })
 	serverWG.Go(func() {
 		if err := c.server.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 			logger.ErrorContext(runCtx, "HTTP server failed", slog.String("error", err.Error()))
@@ -142,28 +146,31 @@ func Run(ctx context.Context, cfg config.Config, info BuildInfo, opts ...Option)
 		cause = context.Cause(runCtx)
 	}
 	shutdownErr := shutdownSteps{
-		timeout:       cfg.ShutdownTimeout,
-		logger:        logger,
-		markNotReady:  func() { ready.Store(false) },
-		stopScheduler: stopScheduler,
-		waitScheduler: schedWG.Wait,
-		pool:          c.pool,
-		server:        c.server,
-		waitServer:    serverWG.Wait,
-		closeStore:    closeStore,
+		timeout:        cfg.ShutdownTimeout,
+		logger:         logger,
+		markNotReady:   func() { ready.Store(false) },
+		stopScheduler:  stopScheduler,
+		waitScheduler:  schedWG.Wait,
+		pool:           c.pool,
+		server:         c.server,
+		waitServer:     serverWG.Wait,
+		stopDispatcher: stopDispatcher,
+		waitDispatcher: dispatchWG.Wait,
+		closeStore:     closeStore,
 	}.run(ctx)
 	return joinShutdown(cause, shutdownErr)
 }
 
 // components are the long-running parts built in SPEC §12.1 step 5.
 type components struct {
-	pool      *scheduler.Pool
-	scheduler *scheduler.Scheduler
-	server    *http.Server
+	pool       *scheduler.Pool
+	scheduler  *scheduler.Scheduler
+	dispatcher *notify.Dispatcher
+	server     *http.Server
 }
 
-// build creates the checker, processor, worker pool, scheduler and HTTP
-// server. Nothing is started.
+// build creates the checker, processor, worker pool, scheduler, notification
+// dispatcher and HTTP server. Nothing is started.
 func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st store, ready func() bool) (components, error) {
 	chkCfg := checker.Config{
 		UserAgent:    "upwatch/" + info.Version,
@@ -211,6 +218,27 @@ func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st s
 		return components{}, fmt.Errorf("build scheduler: %w", err)
 	}
 
+	notifyLogger := componentLogger(base, componentNotifier)
+	notifier, err := newNotifier(cfg, notifyLogger)
+	if err != nil {
+		return components{}, fmt.Errorf("build notifier: %w", err)
+	}
+	dispatcher, err := notify.NewDispatcher(notify.DispatcherConfig{
+		Outbox:       st,
+		Notifier:     notifier,
+		PollInterval: cfg.NotifyPollInterval,
+		SendTimeout:  cfg.TelegramTimeout,
+		BackoffBase:  cfg.NotifyBackoffBase,
+		BackoffMax:   cfg.NotifyBackoffMax,
+		MaxAttempts:  cfg.NotifyMaxAttempts,
+		MaxAge:       cfg.NotifyMaxAge,
+		Clock:        o.clock,
+		Logger:       notifyLogger,
+	})
+	if err != nil {
+		return components{}, fmt.Errorf("build dispatcher: %w", err)
+	}
+
 	httpLogger := componentLogger(base, componentHTTP)
 	handler := httpapi.New(httpapi.Deps{
 		Sites:   st,
@@ -242,8 +270,9 @@ func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st s
 	}
 
 	return components{
-		pool:      pool,
-		scheduler: sched,
+		pool:       pool,
+		scheduler:  sched,
+		dispatcher: dispatcher,
 		server: &http.Server{
 			Handler:           handler,
 			ReadHeaderTimeout: cfg.HTTPReadHeaderTimeout,
@@ -254,6 +283,20 @@ func build(cfg config.Config, info BuildInfo, o options, base *slog.Logger, st s
 			ErrorLog:          slog.NewLogLogger(httpLogger.Handler(), slog.LevelError),
 		},
 	}, nil
+}
+
+// newNotifier selects the notification channel (FR-20, FR-23): Telegram when
+// both TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set, otherwise the log
+// notifier. The send timeout is applied per send by the dispatcher.
+func newNotifier(cfg config.Config, logger *slog.Logger) (notify.Notifier, error) {
+	if !cfg.TelegramEnabled() {
+		return &notify.LogNotifier{Logger: logger}, nil
+	}
+	tg, err := notify.NewTelegram(cfg.TelegramAPIURL, cfg.TelegramBotToken, cfg.TelegramChatID, nil)
+	if err != nil {
+		return nil, fmt.Errorf("telegram notifier: %w", err)
+	}
+	return tg, nil
 }
 
 // migrate applies pending migrations (FR-32 AC1) and logs goose's report one

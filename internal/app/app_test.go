@@ -18,6 +18,7 @@ import (
 	"github.com/sergeosn/upwatch/internal/config"
 	"github.com/sergeosn/upwatch/internal/domain"
 	"github.com/sergeosn/upwatch/internal/monitor"
+	"github.com/sergeosn/upwatch/internal/notify"
 	"github.com/sergeosn/upwatch/internal/scheduler"
 )
 
@@ -98,6 +99,10 @@ func (f *fakeStore) ListIncidents(context.Context, int64, *bool, domain.Page) ([
 
 func (f *fakeStore) Uptime(context.Context, int64, time.Time, time.Time, time.Time) (domain.UptimeStats, error) {
 	return domain.UptimeStats{}, domain.ErrNotFound
+}
+
+func (f *fakeStore) WithNextPending(context.Context, func(domain.Notification) (notify.Outcome, error)) (bool, error) {
+	return false, nil
 }
 
 func (f *fakeStore) Ping(context.Context) error { return nil }
@@ -321,4 +326,37 @@ func httpGet(t *testing.T, url string) int {
 	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
 	return resp.StatusCode
+}
+
+// FR-20, FR-23: Telegram is used when both token and chat are set, the log
+// notifier otherwise; an invalid Telegram setup is a build error that does
+// not reveal the token (NFR-9).
+func TestNewNotifier(t *testing.T) {
+	t.Parallel()
+
+	logger := slog.New(slog.DiscardHandler)
+	cfg := config.Defaults()
+	n, err := newNotifier(cfg, logger)
+	if err != nil {
+		t.Fatalf("newNotifier(no telegram) error = %v", err)
+	}
+	if ln, ok := n.(*notify.LogNotifier); !ok || ln.Logger != logger {
+		t.Errorf("newNotifier(no telegram) = %T, want *notify.LogNotifier with the given logger", n)
+	}
+
+	// Built at run time so no literal looks like a credential (gosec G101).
+	token := strings.Join([]string{"123456", "AAHs3cretT0ken"}, ":")
+	cfg.TelegramBotToken, cfg.TelegramChatID = token, "-100123"
+	n, err = newNotifier(cfg, logger)
+	if err != nil {
+		t.Fatalf("newNotifier(telegram) error = %v", err)
+	}
+	if _, ok := n.(*notify.Telegram); !ok {
+		t.Errorf("newNotifier(telegram) = %T, want *notify.Telegram", n)
+	}
+
+	cfg.TelegramAPIURL = "ftp://example.com"
+	if _, err := newNotifier(cfg, logger); err == nil || strings.Contains(err.Error(), token) {
+		t.Errorf("newNotifier(bad api url) error = %v, want an error without the token", err)
+	}
 }
