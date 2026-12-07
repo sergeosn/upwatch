@@ -11,12 +11,26 @@ import (
 	"time"
 )
 
-// envMap returns a LookupEnv backed by m (no global env mutation).
+// testDSN is the DATABASE_URL envMap supplies, since the key is required.
+const testDSN = "postgres://upwatch@localhost:5432/upwatch"
+
+// envMap returns a LookupEnv backed by m (no global env mutation). Unless m sets
+// UPWATCH_DATABASE_URL, it is reported as testDSN so the config validates.
 func envMap(m map[string]string) func(string) (string, bool) {
 	return func(k string) (string, bool) {
 		v, ok := m[k]
+		if !ok && k == "UPWATCH_DATABASE_URL" {
+			return testDSN, true
+		}
 		return v, ok
 	}
+}
+
+// defaultsWithDSN is Defaults() with DATABASE_URL set as envMap sets it.
+func defaultsWithDSN() Config {
+	c := Defaults()
+	c.DatabaseURL = testDSN
+	return c
 }
 
 // writeFile writes a YAML file into a per-test temp dir and returns its path.
@@ -196,15 +210,16 @@ func TestLoadNoSourcesReturnsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg != Defaults() {
-		t.Errorf("Load without sources = %+v, want Defaults()", cfg)
+	if cfg != defaultsWithDSN() {
+		t.Errorf("Load without sources = %+v, want Defaults() + DATABASE_URL", cfg)
 	}
 }
 
 func TestLoadAllKeysFromYAMLAndEnv(t *testing.T) {
 	t.Parallel()
 
-	// Every key is settable both ways; the env value wins.
+	// Every key is settable both ways; the env value wins. The values are only
+	// parseable, not valid, so the sources are applied without validation.
 	var yml strings.Builder
 	env := map[string]string{}
 	for _, k := range registry() {
@@ -222,9 +237,9 @@ func TestLoadAllKeysFromYAMLAndEnv(t *testing.T) {
 		yml.WriteString(k.yamlName() + ": " + yv + "\n")
 		env[k.envName()] = ev
 	}
-	cfg, err := Load(LoadOptions{File: writeFile(t, yml.String()), LookupEnv: envMap(env)})
-	if err != nil {
-		t.Fatalf("Load: %v", err)
+	cfg, issues := loadSources(LoadOptions{File: writeFile(t, yml.String()), LookupEnv: envMap(env)})
+	if len(issues) > 0 {
+		t.Fatalf("loadSources: %+v", issues)
 	}
 	if cfg.DatabaseURL != "e" || cfg.WorkerCount != 8 || !cfg.MigrateOnStart || cfg.ShutdownTimeout != 8*time.Second {
 		t.Errorf("env did not win for every kind: %+v", cfg)
@@ -319,7 +334,7 @@ func TestLoadConfigFile(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Load: %v", err)
 		}
-		if cfg != Defaults() {
+		if cfg != defaultsWithDSN() {
 			t.Errorf("empty file changed config: %+v", cfg)
 		}
 	})

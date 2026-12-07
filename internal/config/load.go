@@ -24,9 +24,26 @@ type LoadOptions struct {
 }
 
 // Load builds the configuration: defaults, then the YAML file (if any), then
-// UPWATCH_* environment variables. Every problem found is returned in a single
-// *Error.
+// UPWATCH_* environment variables, and validates the result (see Validate).
+// Every problem found is returned in a single *Error.
 func Load(opts LoadOptions) (Config, error) {
+	cfg, issues := loadSources(opts)
+
+	failed := make(map[string]bool, len(issues))
+	for _, is := range issues {
+		failed[is.Key] = true
+	}
+	issues = append(issues, validate(cfg, registry(), failed)...)
+
+	if len(issues) > 0 {
+		return Config{}, newError(issues)
+	}
+	return cfg, nil
+}
+
+// loadSources applies defaults, the YAML file and the environment without
+// validating the result.
+func loadSources(opts LoadOptions) (Config, []Issue) {
 	lookup := opts.LookupEnv
 	if lookup == nil {
 		lookup = os.LookupEnv
@@ -44,11 +61,7 @@ func Load(opts LoadOptions) (Config, error) {
 		issues = append(issues, applyFile(&cfg, keys, path)...)
 	}
 	issues = append(issues, applyEnv(&cfg, keys, lookup)...)
-
-	if len(issues) > 0 {
-		return Config{}, newError(issues)
-	}
-	return cfg, nil
+	return cfg, issues
 }
 
 // applyFile reads the flat YAML file at path and applies every key in it.

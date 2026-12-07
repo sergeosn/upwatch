@@ -73,14 +73,21 @@ const (
 )
 
 // key describes one setting. It is built only through newKey, which binds the
-// default, the parser and the Config field with one type parameter.
+// default, the parser, the validation rules and the Config field with one type
+// parameter.
 type key struct {
 	name   string // SPEC §11 name, e.g. WORKER_COUNT
 	kind   kind
 	secret bool // value must never be printed
 
+	// redact returns a printable form of a secret value. Nil means the whole
+	// value is masked. Used only when secret is set.
+	redact func(string) string
+
 	setDefault func(*Config)
 	set        func(*Config, string) error
+	value      func(*Config) any   // current value, for Summary and error messages
+	check      func(*Config) error // per-key rules (SPEC §11 Constraints); nil = none
 }
 
 // envName is the environment variable that sets k.
@@ -89,8 +96,12 @@ func (k key) envName() string { return EnvPrefix + k.name }
 // yamlName is the YAML key that sets k.
 func (k key) yamlName() string { return strings.ToLower(k.name) }
 
-func newKey[T any](name string, kd kind, def T, field func(*Config) *T, parse func(string) (T, error)) key {
-	return key{
+// rule checks one value of type T. Its error describes the constraint and does
+// not echo the value (the caller adds it for non-secret keys).
+type rule[T any] func(T) error
+
+func newKey[T any](name string, kd kind, def T, field func(*Config) *T, parse func(string) (T, error), rules []rule[T]) key {
+	k := key{
 		name:       name,
 		kind:       kd,
 		setDefault: func(c *Config) { *field(c) = def },
@@ -102,45 +113,61 @@ func newKey[T any](name string, kd kind, def T, field func(*Config) *T, parse fu
 			*field(c) = v
 			return nil
 		},
+		value: func(c *Config) any { return *field(c) },
 	}
+	if len(rules) > 0 {
+		k.check = func(c *Config) error {
+			v := *field(c)
+			for _, r := range rules {
+				if err := r(v); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	return k
 }
 
-func stringKey(name, def string, field func(*Config) *string) key {
-	return newKey(name, kindString, def, field, func(s string) (string, error) { return s, nil })
+func stringKey(name, def string, field func(*Config) *string, rules ...rule[string]) key {
+	return newKey(name, kindString, def, field, func(s string) (string, error) { return s, nil }, rules)
 }
 
-func intKey(name string, def int, field func(*Config) *int) key {
+func intKey(name string, def int, field func(*Config) *int, rules ...rule[int]) key {
 	return newKey(name, kindInt, def, field, func(s string) (int, error) {
 		v, err := strconv.Atoi(strings.TrimSpace(s))
 		if err != nil {
 			return 0, errors.New("not an integer")
 		}
 		return v, nil
-	})
+	}, rules)
 }
 
-func boolKey(name string, def bool, field func(*Config) *bool) key {
+func boolKey(name string, def bool, field func(*Config) *bool, rules ...rule[bool]) key {
 	return newKey(name, kindBool, def, field, func(s string) (bool, error) {
 		v, err := strconv.ParseBool(strings.TrimSpace(s))
 		if err != nil {
 			return false, errors.New("not a boolean (want true or false)")
 		}
 		return v, nil
-	})
+	}, rules)
 }
 
-func durationKey(name string, def time.Duration, field func(*Config) *time.Duration) key {
+func durationKey(name string, def time.Duration, field func(*Config) *time.Duration, rules ...rule[time.Duration]) key {
 	return newKey(name, kindDuration, def, field, func(s string) (time.Duration, error) {
 		v, err := time.ParseDuration(strings.TrimSpace(s))
 		if err != nil {
 			return 0, errors.New("not a duration (e.g. 1s, 5m, 720h)")
 		}
 		return v, nil
-	})
+	}, rules)
 }
 
-func secretKey(k key) key {
+// secretKey marks k as secret. redact, if not nil, returns a printable form of
+// the value with the secret parts removed; nil masks the whole value.
+func secretKey(k key, redact func(string) string) key {
 	k.secret = true
+	k.redact = redact
 	return k
 }
 
@@ -148,36 +175,39 @@ func secretKey(k key) key {
 // variable so the package holds no global state.
 func registry() []key {
 	return []key{
-		stringKey("HTTP_ADDR", ":8080", func(c *Config) *string { return &c.HTTPAddr }),
-		durationKey("HTTP_READ_HEADER_TIMEOUT", 5*time.Second, func(c *Config) *time.Duration { return &c.HTTPReadHeaderTimeout }),
-		durationKey("HTTP_READ_TIMEOUT", 10*time.Second, func(c *Config) *time.Duration { return &c.HTTPReadTimeout }),
-		durationKey("HTTP_WRITE_TIMEOUT", 30*time.Second, func(c *Config) *time.Duration { return &c.HTTPWriteTimeout }),
-		durationKey("HTTP_IDLE_TIMEOUT", 60*time.Second, func(c *Config) *time.Duration { return &c.HTTPIdleTimeout }),
+		stringKey("HTTP_ADDR", ":8080", func(c *Config) *string { return &c.HTTPAddr }, hostPort),
+		durationKey("HTTP_READ_HEADER_TIMEOUT", 5*time.Second, func(c *Config) *time.Duration { return &c.HTTPReadHeaderTimeout }, positive),
+		durationKey("HTTP_READ_TIMEOUT", 10*time.Second, func(c *Config) *time.Duration { return &c.HTTPReadTimeout }, positive),
+		durationKey("HTTP_WRITE_TIMEOUT", 30*time.Second, func(c *Config) *time.Duration { return &c.HTTPWriteTimeout }, positive),
+		durationKey("HTTP_IDLE_TIMEOUT", 60*time.Second, func(c *Config) *time.Duration { return &c.HTTPIdleTimeout }, positive),
 
-		secretKey(stringKey("DATABASE_URL", "", func(c *Config) *string { return &c.DatabaseURL })),
-		intKey("DB_MAX_CONNS", 10, func(c *Config) *int { return &c.DBMaxConns }),
-		durationKey("DB_CONNECT_TIMEOUT", 30*time.Second, func(c *Config) *time.Duration { return &c.DBConnectTimeout }),
+		secretKey(stringKey("DATABASE_URL", "", func(c *Config) *string { return &c.DatabaseURL }, required), redactDSN),
+		intKey("DB_MAX_CONNS", 10, func(c *Config) *int { return &c.DBMaxConns }, between(2, 100)),
+		durationKey("DB_CONNECT_TIMEOUT", 30*time.Second, func(c *Config) *time.Duration { return &c.DBConnectTimeout }, positive),
 		boolKey("MIGRATE_ON_START", true, func(c *Config) *bool { return &c.MigrateOnStart }),
 
-		stringKey("LOG_LEVEL", "info", func(c *Config) *string { return &c.LogLevel }),
-		stringKey("LOG_FORMAT", "json", func(c *Config) *string { return &c.LogFormat }),
+		stringKey("LOG_LEVEL", "info", func(c *Config) *string { return &c.LogLevel }, oneOf("debug", "info", "warn", "error")),
+		stringKey("LOG_FORMAT", "json", func(c *Config) *string { return &c.LogFormat }, oneOf("json", "text")),
 
-		durationKey("SCHEDULER_TICK", time.Second, func(c *Config) *time.Duration { return &c.SchedulerTick }),
-		intKey("WORKER_COUNT", 50, func(c *Config) *int { return &c.WorkerCount }),
+		durationKey("SCHEDULER_TICK", time.Second, func(c *Config) *time.Duration { return &c.SchedulerTick }, between(100*time.Millisecond, 10*time.Second)),
+		intKey("WORKER_COUNT", 50, func(c *Config) *int { return &c.WorkerCount }, between(1, 500)),
 
-		durationKey("DEFAULT_INTERVAL", 60*time.Second, func(c *Config) *time.Duration { return &c.DefaultInterval }),
-		durationKey("MIN_INTERVAL", 30*time.Second, func(c *Config) *time.Duration { return &c.MinInterval }),
-		durationKey("MAX_INTERVAL", time.Hour, func(c *Config) *time.Duration { return &c.MaxInterval }),
-		durationKey("DEFAULT_TIMEOUT", 10*time.Second, func(c *Config) *time.Duration { return &c.DefaultTimeout }),
-		durationKey("MAX_TIMEOUT", 30*time.Second, func(c *Config) *time.Duration { return &c.MaxTimeout }),
+		// Interval and timeout ranges that involve another key are cross-key
+		// rules (see crossKeyRules); only single-key constraints live here.
+		durationKey("DEFAULT_INTERVAL", 60*time.Second, func(c *Config) *time.Duration { return &c.DefaultInterval }, wholeSeconds),
+		durationKey("MIN_INTERVAL", 30*time.Second, func(c *Config) *time.Duration { return &c.MinInterval }, wholeSeconds, atLeast(time.Second)),
+		durationKey("MAX_INTERVAL", time.Hour, func(c *Config) *time.Duration { return &c.MaxInterval }, wholeSeconds),
+		// ≥ 1s: a site timeout is 1s–MAX_TIMEOUT (SPEC §8.1).
+		durationKey("DEFAULT_TIMEOUT", 10*time.Second, func(c *Config) *time.Duration { return &c.DefaultTimeout }, wholeSeconds, atLeast(time.Second)),
+		durationKey("MAX_TIMEOUT", 30*time.Second, func(c *Config) *time.Duration { return &c.MaxTimeout }, wholeSeconds, between(time.Second, 60*time.Second)),
 
-		intKey("CHECK_MAX_REDIRECTS", 5, func(c *Config) *int { return &c.CheckMaxRedirects }),
-		intKey("CHECK_MAX_BODY_BYTES", 1048576, func(c *Config) *int { return &c.CheckMaxBodyBytes }),
+		intKey("CHECK_MAX_REDIRECTS", 5, func(c *Config) *int { return &c.CheckMaxRedirects }, between(0, 10)),
+		intKey("CHECK_MAX_BODY_BYTES", 1048576, func(c *Config) *int { return &c.CheckMaxBodyBytes }, between(0, 10485760)),
 
-		intKey("FAILURE_THRESHOLD", 3, func(c *Config) *int { return &c.FailureThreshold }),
-		intKey("RECOVERY_THRESHOLD", 2, func(c *Config) *int { return &c.RecoveryThreshold }),
+		intKey("FAILURE_THRESHOLD", 3, func(c *Config) *int { return &c.FailureThreshold }, between(1, 10)),
+		intKey("RECOVERY_THRESHOLD", 2, func(c *Config) *int { return &c.RecoveryThreshold }, between(1, 10)),
 
-		durationKey("SHUTDOWN_TIMEOUT", 30*time.Second, func(c *Config) *time.Duration { return &c.ShutdownTimeout }),
+		durationKey("SHUTDOWN_TIMEOUT", 30*time.Second, func(c *Config) *time.Duration { return &c.ShutdownTimeout }, between(time.Second, 5*time.Minute)),
 	}
 }
 

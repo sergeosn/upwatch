@@ -203,9 +203,9 @@ of them before the affected task starts.
   with `DATABASE_URL`'s password replaced (URL form via `url.URL.Redacted`, key/value DSN form by replacing the
   `password=` value).
 - **Definition of done:**
-  - [ ] One test case per rule (valid edge + invalid edge).
-  - [ ] A config with 3 violations yields one error mentioning all 3 keys.
-  - [ ] `Summary()` of `postgres://u:s3cret@h/db` and of `user=u password=s3cret host=h` contains no `s3cret` (test).
+  - [x] One test case per rule (valid edge + invalid edge).
+  - [x] A config with 3 violations yields one error mentioning all 3 keys.
+  - [x] `Summary()` of `postgres://u:s3cret@h/db` and of `user=u password=s3cret host=h` contains no `s3cret` (test).
 - **Verification:** `go test -race ./internal/config/...`
 - **Commit message:** `feat(config): validate all settings and add redacted summary`
 
