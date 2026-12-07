@@ -255,9 +255,9 @@ of them before the affected task starts.
   string, and truncates to ≤ 512 bytes on a UTF-8 boundary with `…`; `statusMessage(code)` returns
   `unexpected status <code>`.
 - **Definition of done:**
-  - [ ] Table test with synthetic errors for every kind, including wrapped variants.
-  - [ ] Truncation test: 600-byte multi-byte message → ≤ 512 bytes, valid UTF-8, ends with `…`.
-  - [ ] A message containing `https://h/p?token=x` has no `token=x` after sanitising.
+  - [x] Table test with synthetic errors for every kind, including wrapped variants.
+  - [x] Truncation test: 600-byte multi-byte message → ≤ 512 bytes, valid UTF-8, ends with `…`.
+  - [x] A message containing `https://h/p?token=x` has no `token=x` after sanitising.
 - **Verification:** `go test -race ./internal/checker/...`
 - **Commit message:** `feat(checker): classify attempt errors into error kinds`
 
