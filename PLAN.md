@@ -516,9 +516,9 @@ of them before the affected task starts.
   `Deps{Sites SiteRepository; Clock clock.Clock; Logger; Limits Limits}`; unexpected errors → `500 internal_error`
   logged at ERROR.
 - **Definition of done:**
-  - [ ] Fake-repository tests for each endpoint × success and each error code it can return.
-  - [ ] Pagination: `next_cursor` set when the repo returns `limit+1` rows, `null` otherwise.
-  - [ ] `internal/httpapi` coverage ≥ 85 %.
+  - [x] Fake-repository tests for each endpoint × success and each error code it can return.
+  - [x] Pagination: `next_cursor` set when the repo returns `limit+1` rows, `null` otherwise.
+  - [x] `internal/httpapi` coverage ≥ 85 %.
 - **Verification:** `go test -race -cover ./internal/httpapi/...`
 - **Commit message:** `feat(httpapi): add create, list and get site endpoints`
 

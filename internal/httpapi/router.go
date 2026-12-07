@@ -3,19 +3,30 @@ package httpapi
 import (
 	"log/slog"
 	"net/http"
+
+	"github.com/sergeosn/upwatch/internal/clock"
 )
 
-// Deps holds the dependencies of the HTTP API. Later tasks add the
-// repositories, clock and limits their handlers need.
+// Deps holds the dependencies of the HTTP API.
 type Deps struct {
+	// Sites stores sites. When nil, the site endpoints are not registered
+	// (their paths answer 404 route_not_found).
+	Sites SiteRepository
+	// Clock timestamps created sites. nil uses the system clock.
+	Clock clock.Clock
 	// Logger receives the API's log lines; it should already carry
 	// component=httpapi (NFR-11). nil discards logs.
 	Logger *slog.Logger
+	// Limits holds the interval/timeout bounds and defaults for validation.
+	Limits Limits
 }
 
 // api holds the dependencies shared by every handler.
 type api struct {
+	sites  SiteRepository
+	clock  clock.Clock
 	logger *slog.Logger
+	limits Limits
 }
 
 // New returns the HTTP handler of the API (SPEC §7).
@@ -24,18 +35,25 @@ type api struct {
 // plain-text defaults: 404 route_not_found, or 405 method_not_allowed with the
 // mux's Allow header when the path exists for other methods (SPEC §7.2).
 func New(d Deps) http.Handler {
-	a := &api{logger: d.Logger}
+	a := &api{sites: d.Sites, clock: d.Clock, logger: d.Logger, limits: d.Limits}
 	if a.logger == nil {
 		a.logger = slog.New(slog.DiscardHandler)
+	}
+	if a.clock == nil {
+		a.clock = clock.Real()
 	}
 	mux := http.NewServeMux()
 	a.routes(mux)
 	return a.withJSONFallback(mux)
 }
 
-// routes registers every endpoint on mux. Endpoints arrive with their tasks
-// (T-22 onwards).
-func (a *api) routes(_ *http.ServeMux) {}
+// routes registers every endpoint on mux. An endpoint whose dependency is
+// missing is left out rather than registered to fail at request time.
+func (a *api) routes(mux *http.ServeMux) {
+	if a.sites != nil {
+		a.siteRoutes(mux)
+	}
+}
 
 // withJSONFallback serves mux, and acts as the catch-all route for requests
 // that match no pattern.
