@@ -34,7 +34,9 @@ func decodeProblem(t *testing.T, rec *httptest.ResponseRecorder) map[string]any 
 	return m
 }
 
-// assertProblem checks status, code, type, title and that request_id is null.
+// assertProblem checks status, code, type, title, and that request_id equals
+// the X-Request-ID response header (null when the request bypassed the
+// middleware chain and no header was set).
 func assertProblem(t *testing.T, rec *httptest.ResponseRecorder, status int, code string) map[string]any {
 	t.Helper()
 	if rec.Code != status {
@@ -50,7 +52,11 @@ func assertProblem(t *testing.T, rec *httptest.ResponseRecorder, status int, cod
 	if title, _ := m["title"].(string); title == "" {
 		t.Errorf("title is empty")
 	}
-	if v, ok := m["request_id"]; !ok || v != nil {
+	if id := rec.Header().Get(requestIDHeader); id != "" {
+		if m["request_id"] != id {
+			t.Errorf("request_id = %v, want %q (the X-Request-ID header)", m["request_id"], id)
+		}
+	} else if v, ok := m["request_id"]; !ok || v != nil {
 		t.Errorf("request_id = %v (present %v), want null", v, ok)
 	}
 	return m

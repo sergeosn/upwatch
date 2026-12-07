@@ -50,6 +50,10 @@ type api struct {
 
 // New returns the HTTP handler of the API (SPEC §7).
 //
+// Every request passes through the FR-34 chain (request ID, panic recovery,
+// access log); requests that match a route also get the NFR-8 content-type
+// check and body limit.
+//
 // Requests that match no route get JSON problems instead of the ServeMux's
 // plain-text defaults: 404 route_not_found, or 405 method_not_allowed with the
 // mux's Allow header when the path exists for other methods (SPEC §7.2).
@@ -67,7 +71,7 @@ func New(d Deps) http.Handler {
 	}
 	mux := http.NewServeMux()
 	a.routes(mux)
-	return a.withJSONFallback(mux)
+	return a.withMiddleware(a.withJSONFallback(mux))
 }
 
 // routes registers every endpoint on mux. An endpoint whose dependency is
@@ -91,12 +95,16 @@ func (a *api) routes(mux *http.ServeMux) {
 // matches every request, so the mux would never report 405. Instead, an
 // empty pattern from mux.Handler means "no route": the mux's own handler is
 // run against a recorder to learn whether it is a 404 or a 405 (and the
-// Allow header), and the matching problem is written.
+// Allow header), and the matching problem is written. Only matched requests
+// get the NFR-8 body checks, so an unknown route is a 404/405 whatever its
+// content type.
 func (a *api) withJSONFallback(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h, pattern := mux.Handler(r)
 		if pattern != "" {
-			mux.ServeHTTP(w, r)
+			if a.withBodyLimits(w, r) {
+				mux.ServeHTTP(w, r)
+			}
 			return
 		}
 

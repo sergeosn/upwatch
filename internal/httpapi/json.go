@@ -32,7 +32,13 @@ func (a *api) writeJSON(w http.ResponseWriter, r *http.Request, status int, v an
 }
 
 // writeProblem writes p as application/problem+json with status p.Status.
+//
+// request_id is filled from the request context (FR-34 AC2); it stays null
+// only for a request that bypassed the middleware chain.
 func (a *api) writeProblem(w http.ResponseWriter, r *http.Request, p Problem) {
+	if id := requestIDFrom(r.Context()); id != "" {
+		p.RequestID = &id
+	}
 	body, err := json.Marshal(p)
 	if err != nil { // a Problem holds only strings and ints; kept for safety.
 		a.logger.ErrorContext(r.Context(), "encoding problem failed", slog.String("error", err.Error()))
@@ -76,6 +82,10 @@ func decodeJSON(body io.Reader, dst any) error {
 	}
 	// Only whitespace may follow the value.
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return fmt.Errorf("read request body: %w", err)
+		}
 		return &jsonError{detail: "Request body must contain a single JSON value.", err: err}
 	}
 	return nil
@@ -140,7 +150,8 @@ func jsonKind(k reflect.Kind) string {
 }
 
 // decode decodes the request body into dst. On failure it writes the error
-// response (400 invalid_json, or 500 for other read errors) and returns false.
+// response (400 invalid_json, 413 payload_too_large when the body exceeds
+// the NFR-8 limit, or 500 for other read errors) and returns false.
 func (a *api) decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 	err := decodeJSON(r.Body, dst)
 	if err == nil {
@@ -149,6 +160,12 @@ func (a *api) decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 	var je *jsonError
 	if errors.As(err, &je) {
 		a.writeProblem(w, r, newProblem(http.StatusBadRequest, CodeInvalidJSON, je.detail))
+		return false
+	}
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		a.writeProblem(w, r, newProblem(http.StatusRequestEntityTooLarge, CodePayloadTooLarge,
+			fmt.Sprintf("Request body must not exceed %d bytes.", tooLarge.Limit)))
 		return false
 	}
 	a.logger.ErrorContext(r.Context(), "reading request body failed", slog.String("error", err.Error()))

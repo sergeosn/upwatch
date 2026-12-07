@@ -891,10 +891,10 @@ of them before the affected task starts.
     `415 unsupported_media_type`. Bodies are wrapped in `http.MaxBytesReader(64 KiB)`; `*http.MaxBytesError` →
     `413 payload_too_large`.
 - **Definition of done:**
-  - [ ] Tests: valid ID reused, invalid replaced (32 hex chars), header on every response including 404/405; problem body contains it.
-  - [ ] Panicking handler → 500 JSON, ERROR log with stack, next request served.
-  - [ ] Access log line fields asserted from a captured JSON handler.
-  - [ ] Tests: missing / `text/plain` content type → 415; `application/json; charset=utf-8` accepted; 64 KiB + 1 → 413.
+  - [x] Tests: valid ID reused, invalid replaced (32 hex chars), header on every response including 404/405; problem body contains it.
+  - [x] Panicking handler → 500 JSON, ERROR log with stack, next request served.
+  - [x] Access log line fields asserted from a captured JSON handler.
+  - [x] Tests: missing / `text/plain` content type → 415; `application/json; charset=utf-8` accepted; 64 KiB + 1 → 413.
 - **Verification:** `go test -race -cover ./internal/httpapi/...`
 - **Commit message:** `feat(httpapi): add request IDs, access logging, panic recovery and body limits`
 

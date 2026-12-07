@@ -60,7 +60,7 @@ type Problem struct {
 	Status int    `json:"status"`
 	Detail string `json:"detail"`
 	Code   string `json:"code"`
-	// RequestID is null until request IDs are assigned (T-54).
+	// RequestID is the request's X-Request-ID (FR-34 AC2).
 	RequestID *string `json:"request_id"`
 	// Errors is present only for validation_failed.
 	Errors []FieldError `json:"errors,omitempty"`

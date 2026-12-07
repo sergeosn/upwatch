@@ -198,6 +198,8 @@ func serve(h http.Handler, method, target, body string) *httptest.ResponseRecord
 		r = httptest.NewRequestWithContext(context.Background(), method, target, nil)
 	} else {
 		r = httptest.NewRequestWithContext(context.Background(), method, target, strings.NewReader(body))
+	}
+	if body != "" || method == http.MethodPost || method == http.MethodPatch {
 		r.Header.Set("Content-Type", "application/json")
 	}
 	rec := httptest.NewRecorder()
