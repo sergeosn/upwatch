@@ -1090,8 +1090,8 @@ of them before the affected task starts.
   - README: "Telegram setup" (@BotFather, finding the chat ID, the two variables, log mode when unset), the
     at-least-once guarantee and the duplicate window (NFR-5), message examples, and the Stage 3 demo.
 - **Definition of done:**
-  - [ ] Pending notification delivered by the second process; site status, counters and open incident identical to the snapshot.
-  - [ ] Demo from §15 Stage 3 performed once with a real bot or with log mode, as described.
+  - [x] Pending notification delivered by the second process; site status, counters and open incident identical to the snapshot.
+  - [x] Demo from §15 Stage 3 performed once with a real bot or with log mode, as described.
 - **Verification:** `go test -race -tags e2e -run E2E4 ./test/e2e/... -v`; README demo: manual, see Checkpoint P3
 - **Commit message:** `test(e2e): verify pending notifications survive a crash; document Telegram setup`
 

@@ -41,7 +41,7 @@ const (
 
 var testDB *pgtest.DB
 
-func TestMain(m *testing.M) { os.Exit(pgtest.Main(m, &testDB)) }
+func TestMain(m *testing.M) { os.Exit(mainE2E(m)) }
 
 // testInfo is the build information the in-process service reports.
 var testInfo = app.BuildInfo{Version: "e2e", Commit: "none", Date: "unknown"}

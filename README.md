@@ -12,8 +12,8 @@ Self-hosted website uptime monitor: register HTTP(S) URLs through a REST API and
 - REST API for the full site lifecycle: create, list (filters, cursor pagination), get, update, pause/resume, delete; a configurable site limit.
 - Each site is checked with an HTTP `GET` on its own interval and timeout; transient failures (timeout, DNS, connection, 5xx) are retried.
 - Status `unknown` / `up` / `down` with hysteresis: 3 failures in a row to go down, 2 successes to come back up.
-- Incidents: every outage is recorded from the first failed to the first successful check.
-- History and reports: paginated check and incident history, uptime percentage, downtime and p95 response time per period.
+- Incidents and history: every outage is recorded from the first failed to the first successful check; paginated check and incident history, uptime percentage, downtime and p95 response time per period.
+- Telegram notifications for DOWN/UP through a transactional outbox: retries with backoff, strict order, flapping protection, delivered after a crash or restart.
 - SSRF protection: internal addresses are rejected at registration and blocked again at dial time.
 - Database-driven scheduler (`FOR UPDATE SKIP LOCKED`) with a bounded worker pool.
 - Errors as RFC 9457 `application/problem+json`; `X-Request-ID` on every response and one access log line per request.
@@ -35,13 +35,16 @@ flowchart LR
 
     sched -->|ClaimDue / Release| db
     chk -->|HTTP GET| target([Monitored sites])
-    mon -->|RecordResult: one tx<br/>check + site + incident| db
+    mon -->|RecordResult: one tx<br/>check + site + incident + notification| db
+    disp[Notification dispatcher<br/>internal/notify] -->|WithNextPending| db
+    disp -->|sendMessage| tg([Telegram Bot API])
 ```
 
 Every `SCHEDULER_TICK` the scheduler claims the sites whose `next_check_at` has passed and hands them to the worker pool.
-A worker runs the HTTP check, and the monitor applies the thresholds to decide the new status.
-The check row, the updated site and any incident opened or closed by the transition are written in one transaction, so status and history never disagree.
-Telegram notifications through a transactional outbox arrive in a later stage.
+A worker runs the HTTP check, and the monitor applies the thresholds and flapping rules to decide the new status.
+The check row, the updated site, any incident opened or closed by the transition and the rendered notification are written in one transaction, so status, history and the outbox never disagree.
+A single dispatcher takes the oldest pending notification from the `notifications` outbox and sends it to Telegram (or to the log).
+A failed send is retried with exponential backoff and blocks later messages, so they always arrive in order.
 
 ## Quick start
 
@@ -126,6 +129,90 @@ Stop the stack (`docker compose down -v` also deletes the database):
 docker compose down
 ```
 
+## Telegram setup
+
+upwatch sends a message when a site goes down, when it recovers, and when it starts or stops flapping.
+Without Telegram settings the messages are written to the log instead, so everything works out of the box.
+
+1. In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot` and follow the prompts. BotFather replies with the bot token, e.g. `123456789:AAE…`.
+2. Find the chat ID:
+   - **Private chat:** send any message to your new bot, then open `https://api.telegram.org/bot<token>/getUpdates` and copy `result[0].message.chat.id` (a positive number).
+   - **Group:** add the bot to the group, send a message there and read the ID the same way (a negative number, e.g. `-1001234567890`).
+   - **Public channel:** add the bot as an administrator and use the channel name, e.g. `@my_status_channel`.
+3. Put both values into `.env` and restart the stack with `docker compose up -d`:
+
+   ```bash
+   UPWATCH_TELEGRAM_BOT_TOKEN=123456789:AAE…
+   UPWATCH_TELEGRAM_CHAT_ID=-1001234567890
+   ```
+
+Set both variables or neither: setting only one stops startup with exit code 2.
+The token is a secret; it is masked in the startup configuration summary and never appears in logs or errors.
+
+**Log mode.** With both variables empty, each notification is one `INFO` log line with `"msg":"notification"`, `kind`, `site_id` and `text`:
+
+```bash
+docker compose logs upwatch | grep '"msg":"notification"'
+```
+
+**Messages.** Messages use Telegram HTML formatting; times are UTC:
+
+```text
+🔴 DOWN · Example API
+https://api.example.com/health
+Since: 2026-12-06 08:12:00 UTC
+Reason: http_status: unexpected status 503
+Failed checks: 3
+```
+
+```text
+🟢 UP · Example API
+https://api.example.com/health
+Recovered: 2026-12-06 08:17:02 UTC
+Downtime: 5m2s
+```
+
+A site that changes state `FLAP_THRESHOLD` times (default 4) within `FLAP_WINDOW` (default 30m) is *flapping*: one 🟠 FLAPPING message replaces the per-transition messages, and a 🔵 STABLE message follows once the site has not changed state for `FLAP_WINDOW`. Set `UPWATCH_FLAP_THRESHOLD=0` to turn this off.
+A new site becoming `up`, pausing, resuming and deleting never send a message.
+
+**Delivery guarantee.** Delivery is *at least once*. The notification is stored in the same transaction as the status change, so a crash or restart never loses it: the next process sends every pending message.
+When Telegram is unavailable, a message is retried with exponential backoff (5 s doubling up to 5 min, `UPWATCH_NOTIFY_BACKOFF_*`) and later messages wait behind it.
+A message is given up after `UPWATCH_NOTIFY_MAX_ATTEMPTS` (20) attempts, after `UPWATCH_NOTIFY_MAX_AGE` (24 h), or immediately when Telegram rejects it with `400`, `401`, `403` or `404` (for example a wrong token or chat ID); the reason is in `notifications.last_error`.
+A message can be sent twice only if the process dies after Telegram accepted it but before upwatch recorded it as sent; the restarted process then sends it again.
+
+**Try it.** Point a site at a server you can stop and watch the DOWN and UP messages arrive (in Telegram, or in the log in log mode).
+The target runs on your machine, so allow internal addresses for this demo by adding `UPWATCH_SSRF_ALLOW_PRIVATE=true` to `.env` (don't keep it in production):
+
+```bash
+docker compose up -d --build
+```
+
+```bash
+python3 -m http.server 9000 &
+curl -s -X POST localhost:8080/api/v1/sites -H 'Content-Type: application/json' -d '{"url":"http://host.docker.internal:9000/","interval_seconds":30}' | jq
+```
+
+Stop the target; after three failed checks (about 2 minutes with the default interval, timeout and retry) the DOWN message arrives:
+
+```bash
+kill %1
+```
+
+Start it again; after two successful checks (about 1 minute) the UP message arrives with the downtime:
+
+```bash
+python3 -m http.server 9000 &
+```
+
+The outbox shows both notifications as sent:
+
+```bash
+docker compose exec postgres psql -U upwatch -c 'SELECT id, kind, state, attempts FROM notifications'
+```
+
+`host.docker.internal` is provided by Docker Desktop; on Linux with Docker Engine use the host's address on the Docker bridge (usually `172.17.0.1`) instead.
+Stop the target with `kill %1` when you are done.
+
 ## API overview
 
 All endpoints are JSON under `/api/v1`; errors are `application/problem+json` with a machine-readable `code`.
@@ -175,6 +262,10 @@ An invalid value stops startup with exit code 2 and a list of every invalid key.
 | `CHECK_MAX_BODY_BYTES` | `1048576` | Response body bytes read per check |
 | `FAILURE_THRESHOLD` | `3` | Consecutive failures before a site is `down` |
 | `RECOVERY_THRESHOLD` | `2` | Consecutive successes before a `down` site is `up` again |
+| `FLAP_THRESHOLD` / `FLAP_WINDOW` | `4` / `30m` | State changes within the window that make a site flapping (`0` turns detection off) |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | empty | Telegram bot and chat for notifications; both empty = log mode ([Telegram setup](#telegram-setup)) |
+| `NOTIFY_BACKOFF_BASE` / `NOTIFY_BACKOFF_MAX` | `5s` / `5m` | Retry delay of a failed notification, doubling up to the maximum |
+| `NOTIFY_MAX_ATTEMPTS` / `NOTIFY_MAX_AGE` | `20` / `24h` | When an undeliverable notification is given up |
 | `SHUTDOWN_TIMEOUT` | `30s` | Deadline for graceful shutdown |
 
 ## Development
@@ -201,7 +292,7 @@ Test levels:
 
 - **Unit** (`make test`): no external services; time-based loops use `testing/synctest`.
 - **Integration** (`make test-integration`, build tag `integration`): the storage layer and app wiring against a real `postgres:17-alpine` container.
-- **End-to-end** (`make test-e2e`, build tag `e2e`): the full application with a fake target server, covering checks, status transitions, incidents, uptime, pausing, the site limit, SSRF blocking, scheduling cadence and graceful shutdown.
+- **End-to-end** (`make test-e2e`, build tag `e2e`): the full application with a fake target server and a fake Telegram server, covering checks, status transitions, incidents, uptime, pausing, the site limit, SSRF blocking, scheduling cadence, graceful shutdown, notification delivery, Telegram outages, flapping, and delivery after a `kill -9` (the binary runs as a subprocess).
 
 The binary also has a small CLI: `upwatch serve` (default), `upwatch migrate up|down|status`, `upwatch healthcheck` (used by the Docker `HEALTHCHECK`) and `upwatch version`.
 
