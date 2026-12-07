@@ -323,9 +323,9 @@ of them before the affected task starts.
   (`-tags integration`, writes `coverage/integration.out`) and a CI `integration` job whose profile feeds the coverage
   job.
 - **Definition of done:**
-  - [ ] FR-32 AC3: `up` from empty → `down` to version 0 → `up` all succeed.
-  - [ ] FR-32 AC1: two concurrent `Migrate(up)` calls both succeed and the final version is the latest.
-  - [ ] `go.mod` gains only `testcontainers-go` (+ `modules/postgres`); CI `integration` job green.
+  - [x] FR-32 AC3: `up` from empty → `down` to version 0 → `up` all succeed.
+  - [x] FR-32 AC1: two concurrent `Migrate(up)` calls both succeed and the final version is the latest.
+  - [x] `go.mod` gains only `testcontainers-go` (+ `modules/postgres`); CI `integration` job green.
 - **Verification:** `make test-integration`; `go test -race -tags integration -run Migrat -v ./internal/storage/postgres/...`
 - **Commit message:** `test(storage): add Postgres integration harness and CI job`
 

@@ -4,7 +4,7 @@ BIN           := bin/upwatch
 GOLANGCI_LINT ?= golangci-lint
 COVER_DIR     := coverage
 
-.PHONY: help build run test cover cover-check lint fmt
+.PHONY: help build run test test-integration cover cover-check lint fmt
 
 help: ## List available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -17,6 +17,10 @@ run: build ## Build and run the local binary (pass arguments with ARGS=...)
 
 test: ## Run unit tests with the race detector
 	go test -race -count=1 -shuffle=on ./...
+
+test-integration: ## Run unit + integration tests (needs Docker); writes coverage/integration.out
+	@mkdir -p $(COVER_DIR)
+	go test -race -count=1 -shuffle=on -tags integration -covermode=atomic -coverpkg=./internal/... -coverprofile=$(COVER_DIR)/integration.out ./...
 
 cover: ## Run unit tests with coverage of ./internal/... (profile + HTML in coverage/)
 	@mkdir -p $(COVER_DIR)
