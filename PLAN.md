@@ -658,8 +658,8 @@ of them before the affected task starts.
   `.env.example` and `config.example.yaml` list every current key with its default; `examples_test.go` fails if any
   key in the config registry is missing from either file or if a file names an unknown key.
 - **Definition of done:**
-  - [ ] `docker compose up -d --build` → `curl localhost:8080/readyz` returns 200 within 60 s.
-  - [ ] `examples_test.go` passes.
+  - [x] `docker compose up -d --build` → `curl localhost:8080/readyz` returns 200 within 60 s.
+  - [x] `examples_test.go` passes.
 - **Verification:** `make up && curl -s localhost:8080/readyz`; `go test -race ./internal/config/...`; `make down`
 - **Commit message:** `build: add docker compose stack and example configs`
 

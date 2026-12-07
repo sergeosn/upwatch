@@ -1,0 +1,45 @@
+# Local upwatch stack (SPEC §14.2, NFR-16): Postgres + upwatch.
+#
+#   docker compose up -d        # or: make up
+#   curl localhost:8080/readyz
+#
+# Settings: copy .env.example to .env and edit it (optional). Values set under
+# `environment:` below take precedence over .env.
+
+name: upwatch
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: upwatch
+      POSTGRES_PASSWORD: upwatch
+      POSTGRES_DB: upwatch
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U upwatch -d upwatch"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  upwatch:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: upwatch:dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      UPWATCH_DATABASE_URL: postgres://upwatch:upwatch@postgres:5432/upwatch?sslmode=disable
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+volumes:
+  pgdata:

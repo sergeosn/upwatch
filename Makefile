@@ -12,7 +12,7 @@ LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DA
 
 IMAGE ?= upwatch:dev
 
-.PHONY: help build run test test-integration test-e2e test-all cover cover-check lint fmt migrate-up migrate-down docker-build
+.PHONY: help build run test test-integration test-e2e test-all cover cover-check lint fmt migrate-up migrate-down docker-build up down logs
 
 help: ## List available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -47,6 +47,15 @@ docker-build: ## Build the container image (IMAGE, default upwatch:dev) with ver
 		--build-arg COMMIT=$(COMMIT) \
 		--build-arg DATE=$(DATE) \
 		-t $(IMAGE) .
+
+up: ## Start the compose stack (postgres + upwatch), rebuilding the image; waits until healthy
+	docker compose up -d --build --wait
+
+down: ## Stop the compose stack (keeps the database volume)
+	docker compose down
+
+logs: ## Follow the compose stack logs
+	docker compose logs -f
 
 cover: ## Run unit tests with coverage of ./internal/... (profile + HTML in coverage/)
 	@mkdir -p $(COVER_DIR)

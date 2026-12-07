@@ -1,0 +1,44 @@
+# upwatch configuration file (SPEC §11). Pass it with `upwatch serve -config
+# config.yaml` or UPWATCH_CONFIG_FILE. Keys are the setting names in lower case;
+# the values below are the defaults. UPWATCH_* environment variables override
+# this file. Durations use Go syntax: 500ms, 1s, 5m, 720h.
+
+# HTTP listener (API, /healthz, /readyz)
+http_addr: ":8080"
+http_read_header_timeout: 5s
+http_read_timeout: 10s
+http_write_timeout: 30s
+http_idle_timeout: 60s
+
+# Database. database_url is required and has no default; prefer setting it
+# with UPWATCH_DATABASE_URL so the password stays out of this file.
+database_url: postgres://upwatch:upwatch@postgres:5432/upwatch?sslmode=disable
+db_max_conns: 10
+db_connect_timeout: 30s
+migrate_on_start: true
+
+# Logging: log_level debug|info|warn|error, log_format json|text
+log_level: info
+log_format: json
+
+# Scheduling
+scheduler_tick: 1s
+worker_count: 50
+
+# Per-site interval and timeout limits (whole seconds)
+default_interval: 60s
+min_interval: 30s
+max_interval: 1h
+default_timeout: 10s
+max_timeout: 30s
+
+# HTTP checks
+check_max_redirects: 5
+check_max_body_bytes: 1048576
+
+# Status transitions: consecutive failures to go down / successes to go up
+failure_threshold: 3
+recovery_threshold: 2
+
+# Graceful shutdown deadline
+shutdown_timeout: 30s
