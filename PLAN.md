@@ -361,9 +361,9 @@ of them before the affected task starts.
   `ResultProcessor.Process(checkCtx, r)`. `checkCtx` is **not** derived from the signal context (in-flight checks must
   finish during shutdown). Panics are recovered, logged at ERROR with stack, and the worker continues (SPEC §12.3).
 - **Definition of done:**
-  - [ ] `synctest` tests: free-worker accounting under load, `Submit` never blocks, `Close` returns unstarted jobs, worker survives a panic.
-  - [ ] Cancelled check → `Process` not called (FR-33 AC3, unit level).
-  - [ ] No goroutine leak after `Close`+`Wait` (test with `synctest` bubble exit).
+  - [x] `synctest` tests: free-worker accounting under load, `Submit` never blocks, `Close` returns unstarted jobs, worker survives a panic.
+  - [x] Cancelled check → `Process` not called (FR-33 AC3, unit level).
+  - [x] No goroutine leak after `Close`+`Wait` (test with `synctest` bubble exit).
 - **Verification:** `go test -race ./internal/scheduler/...`
 - **Commit message:** `feat(scheduler): add job types and fixed-size worker pool`
 
