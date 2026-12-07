@@ -673,7 +673,7 @@ of them before the affected task starts.
   commands of the Stage 1 DoD), configuration table for existing keys, development (`make` targets, test levels), and a
   prominent note "Stage 1 build — do not expose to untrusted users" (no SSRF protection yet).
 - **Definition of done:**
-  - [ ] Every command in Quick start was executed on a clean clone and works as written.
+  - [x] Every command in Quick start was executed on a clean clone and works as written.
 - **Verification:** follow the README Quick start verbatim on a fresh clone (`git clone … /tmp/x && cd /tmp/x`)
 - **Commit message:** `docs: add Stage 1 README with quick start`
 
