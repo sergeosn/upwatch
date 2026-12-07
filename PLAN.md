@@ -219,8 +219,8 @@ of them before the affected task starts.
   for the names of NFR-11 (`app`, `http`, `scheduler`, `worker`, `monitor`, `notifier`, `retention`); a helper
   `componentLogger(base, name)` keeps the names in one place as constants.
 - **Definition of done:**
-  - [ ] Test decodes JSON lines and asserts `time` (UTC, parses with `time.RFC3339Nano`), `level`, `msg`, `component`.
-  - [ ] Level filtering works for all four levels; `text` format produces `key=value` output.
+  - [x] Test decodes JSON lines and asserts `time` (UTC, parses with `time.RFC3339Nano`), `level`, `msg`, `component`.
+  - [x] Level filtering works for all four levels; `text` format produces `key=value` output.
 - **Verification:** `go test -race ./internal/app/...`
 - **Commit message:** `feat(app): add slog logger with UTC timestamps and component attribute`
 
