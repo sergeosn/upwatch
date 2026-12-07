@@ -1244,7 +1244,7 @@ of them before the affected task starts.
   `upwatch_state_transitions_total{to="down"} 1`. Add an auth e2e check (token set → 401 without header, 200 with).
   README: metrics, Prometheus, auth, retention, Stage 4 demo.
 - **Definition of done:**
-  - [ ] `make test-e2e` green; README demo verified.
+  - [x] `make test-e2e` green; README demo verified.
 - **Verification:** `make test-e2e`
 - **Commit message:** `test(e2e): check metrics and auth end to end; update README for Stage 4`
 

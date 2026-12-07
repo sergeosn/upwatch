@@ -18,6 +18,10 @@ Self-hosted website uptime monitor: register HTTP(S) URLs through a REST API and
 - Database-driven scheduler (`FOR UPDATE SKIP LOCKED`) with a bounded worker pool.
 - Errors as RFC 9457 `application/problem+json`; `X-Request-ID` on every response and one access log line per request.
 - Configuration from defaults, an optional YAML file and `UPWATCH_*` environment variables; embedded migrations.
+- Prometheus metrics at `/metrics` (checks, durations, transitions, notifications, HTTP requests, DB pool, per-site `up`); a Prometheus server is part of the compose stack.
+- Optional bearer-token authentication for the API (`API_TOKEN`); health probes and metrics stay open.
+- Data retention: old checks and delivered notifications are deleted in batches; incidents are kept.
+- Survives database outages: the process keeps running, `/readyz` reports `503`, and checks resume when the database returns.
 - Graceful shutdown; single static binary in a distroless, non-root image with `/healthz` and `/readyz` probes.
 
 ## Architecture
@@ -38,6 +42,8 @@ flowchart LR
     mon -->|RecordResult: one tx<br/>check + site + incident + notification| db
     disp[Notification dispatcher<br/>internal/notify] -->|WithNextPending| db
     disp -->|sendMessage| tg([Telegram Bot API])
+    ret[Retention job<br/>internal/retention] -->|delete in batches| db
+    prom([Prometheus]) -->|scrape /metrics| api
 ```
 
 Every `SCHEDULER_TICK` the scheduler claims the sites whose `next_check_at` has passed and hands them to the worker pool.
@@ -45,6 +51,7 @@ A worker runs the HTTP check, and the monitor applies the thresholds and flappin
 The check row, the updated site, any incident opened or closed by the transition and the rendered notification are written in one transaction, so status, history and the outbox never disagree.
 A single dispatcher takes the oldest pending notification from the `notifications` outbox and sends it to Telegram (or to the log).
 A failed send is retried with exponential backoff and blocks later messages, so they always arrive in order.
+A retention job deletes expired checks and delivered notifications every `RETENTION_INTERVAL`, and Prometheus scrapes `/metrics` every 15 s.
 
 ## Quick start
 
@@ -128,6 +135,70 @@ Stop the stack (`docker compose down -v` also deletes the database):
 ```bash
 docker compose down
 ```
+
+## Metrics and Prometheus
+
+`GET /metrics` serves every metric of [SPEC.md §10](SPEC.md#10-prometheus-metrics) in the Prometheus text format; it needs no token.
+
+```bash
+curl -s localhost:8080/metrics | grep ^upwatch_
+```
+
+The main series:
+
+| Metric | What it shows |
+|--------|---------------|
+| `upwatch_site_up{site_id}` | `1` = up, `0` = down, for every enabled site with a known status |
+| `upwatch_checks_total{result, error_kind}` | Finished checks, by outcome and error kind |
+| `upwatch_check_duration_seconds{result}` | Check duration histogram |
+| `upwatch_state_transitions_total{to}` | Status changes to `up` / `down` |
+| `upwatch_notifications_created_total{kind}` / `upwatch_notifications_send_total{kind, outcome}` | Notifications queued / send attempts |
+| `upwatch_retention_deleted_total{table}` | Rows deleted by the retention job |
+| `upwatch_http_requests_total{method, route, code}` / `upwatch_http_request_duration_seconds{method, route}` | API traffic |
+| `upwatch_notifications_pending`, `upwatch_scheduler_lag_seconds`, `upwatch_workers_busy`, `upwatch_db_pool_conns{state}` | Backlog and saturation |
+
+The compose stack runs Prometheus ([`deploy/prometheus/prometheus.yml`](deploy/prometheus/prometheus.yml)), which scrapes `upwatch:8080/metrics` every 15 s.
+Check that the target is healthy (`"health":"up"` within about 30 s of startup):
+
+```bash
+curl -s localhost:9090/api/v1/targets | grep -o '"health":"[a-z]*"'
+```
+
+**Demo.** Open <http://localhost:9090>, enter `upwatch_site_up` and press *Execute*: every enabled site appears with `1` (up) or `0` (down).
+Other useful queries: `sum by (error_kind) (rate(upwatch_checks_total{result="failure"}[5m]))` (failure rate by cause) and `histogram_quantile(0.95, sum by (le) (rate(upwatch_check_duration_seconds_bucket[5m])))` (p95 check duration).
+
+## Authentication
+
+By default the API is open and upwatch logs one `WARN` at startup: `API authentication disabled`.
+To protect it, set `UPWATCH_API_TOKEN` in `.env` to a token of at least 32 characters and restart the stack:
+
+```bash
+sed -i.bak "s/^UPWATCH_API_TOKEN=.*/UPWATCH_API_TOKEN=$(openssl rand -hex 32)/" .env && rm .env.bak
+```
+
+```bash
+docker compose up -d
+```
+
+Every `/api/v1` request then needs the header `Authorization: Bearer <token>`; without it, or with a wrong token, the answer is `401` with `code: "unauthorized"` and `WWW-Authenticate: Bearer`:
+
+```bash
+curl -si localhost:8080/api/v1/sites | head -1
+```
+
+```bash
+curl -s localhost:8080/api/v1/sites -H "Authorization: Bearer $(grep ^UPWATCH_API_TOKEN= .env | cut -d= -f2)" | jq
+```
+
+`/healthz`, `/readyz` and `/metrics` never need the token, so probes and Prometheus keep working.
+The token is compared in constant time, masked in the startup configuration summary and never logged; a token shorter than 32 characters stops startup with exit code 2.
+
+## Data retention
+
+Checks pile up quickly (a site checked every 30 s writes about 2 900 rows a day), so upwatch deletes old data:
+every `RETENTION_INTERVAL` (default `1h`) it deletes checks and `sent`/`failed` notifications older than `RETENTION` (default `720h`, 30 days), `RETENTION_BATCH` rows per transaction.
+Incidents and pending notifications are never deleted, so the incident history and the uptime report's `incident_count` and `downtime_seconds` survive, while check-based figures cover only the retained period.
+Set `UPWATCH_RETENTION=0` to keep everything. Deleted rows are counted in `upwatch_retention_deleted_total{table}`.
 
 ## Telegram setup
 
@@ -218,6 +289,7 @@ Stop the target with `kill %1` when you are done.
 All endpoints are JSON under `/api/v1`; errors are `application/problem+json` with a machine-readable `code`.
 `POST` and `PATCH` require `Content-Type: application/json` and bodies up to 64 KiB.
 Every response carries an `X-Request-ID` header (a valid incoming one is reused).
+When `API_TOKEN` is set, `/api/v1` requests need `Authorization: Bearer <token>` ([Authentication](#authentication)).
 The full contract is [SPEC.md §7](SPEC.md#7-rest-api-contract).
 
 | Method | Path | Purpose |
@@ -230,7 +302,8 @@ The full contract is [SPEC.md §7](SPEC.md#7-rest-api-contract).
 | `GET` | `/api/v1/sites/{id}/checks` | Check history, newest first: `from`, `to` (default last 24 h), `limit`, `cursor` |
 | `GET` | `/api/v1/sites/{id}/incidents` | Incident history, newest first: `open`, `limit`, `cursor` |
 | `GET` | `/api/v1/sites/{id}/uptime` | Uptime report: `period` (`1h`, `24h`, `7d`, `30d`; default `24h`) or `from` + `to` |
-| `GET` | `/healthz` / `/readyz` | Liveness / readiness probes |
+| `GET` | `/healthz` / `/readyz` | Liveness / readiness probes (no token needed) |
+| `GET` | `/metrics` | Prometheus metrics (no token needed) |
 
 ## Configuration
 
@@ -242,7 +315,8 @@ An invalid value stops startup with exit code 2 and a list of every invalid key.
 | Name | Default | Description |
 |------|---------|-------------|
 | `DATABASE_URL` | — (required) | PostgreSQL DSN, e.g. `postgres://upwatch:upwatch@postgres:5432/upwatch?sslmode=disable` |
-| `HTTP_ADDR` | `:8080` | API and health probe listener |
+| `HTTP_ADDR` | `:8080` | API, health probe and metrics listener |
+| `API_TOKEN` | empty | Bearer token for `/api/v1` (at least 32 characters); empty = no authentication ([Authentication](#authentication)) |
 | `HTTP_READ_HEADER_TIMEOUT` / `HTTP_READ_TIMEOUT` / `HTTP_WRITE_TIMEOUT` / `HTTP_IDLE_TIMEOUT` | `5s` / `10s` / `30s` / `60s` | HTTP server timeouts |
 | `DB_MAX_CONNS` | `10` | Connection pool size (2–100) |
 | `DB_CONNECT_TIMEOUT` | `30s` | How long to retry the first database connection |
@@ -286,14 +360,15 @@ Run `make` to list every target. The main ones:
 | `make test-all` | All three test levels |
 | `make cover` / `make cover-check` | Coverage report in `coverage/` / check the coverage gates |
 | `make migrate-up` / `make migrate-down` | Apply / roll back migrations (needs `UPWATCH_DATABASE_URL`) |
+| `make vuln` | Scan dependencies with govulncheck (same as CI) |
 | `make docker-build` | Build the `upwatch:dev` image |
 | `make up` / `make down` / `make logs` | Start (and wait for) / stop / follow the compose stack |
 
 Test levels:
 
 - **Unit** (`make test`): no external services; time-based loops use `testing/synctest`.
-- **Integration** (`make test-integration`, build tag `integration`): the storage layer and app wiring against a real `postgres:17-alpine` container.
-- **End-to-end** (`make test-e2e`, build tag `e2e`): the full application with a fake target server and a fake Telegram server, covering checks, status transitions, incidents, uptime, pausing, the site limit, SSRF blocking, scheduling cadence, graceful shutdown, notification delivery, Telegram outages, flapping, and delivery after a `kill -9` (the binary runs as a subprocess).
+- **Integration** (`make test-integration`, build tag `integration`): the storage layer and app wiring against a real `postgres:17-alpine` container, including a database outage (the container is stopped and started again).
+- **End-to-end** (`make test-e2e`, build tag `e2e`): the full application with a fake target server and a fake Telegram server, covering checks, status transitions, incidents, uptime, pausing, the site limit, SSRF blocking, scheduling cadence, graceful shutdown, notification delivery, Telegram outages, flapping, delivery after a `kill -9` (the binary runs as a subprocess), the metrics after an outage, and API authentication.
 
 The binary also has a small CLI: `upwatch serve` (default), `upwatch migrate up|down|status`, `upwatch healthcheck` (used by the Docker `HEALTHCHECK`) and `upwatch version`.
 
