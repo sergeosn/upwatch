@@ -1314,7 +1314,7 @@ of them before the affected task starts.
 - **Description:** MADR format (context, decision drivers, options considered, decision, consequences). Each ADR links
   the relevant SPEC sections and, where available, the load-test numbers.
 - **Definition of done:**
-  - [ ] Five ADRs exist with status "accepted" and all MADR sections filled.
+  - [x] Five ADRs exist with status "accepted" and all MADR sections filled.
 - **Verification:** `ls docs/adr/*.md | wc -l` → `5`
 - **Commit message:** `docs(adr): record key architecture decisions`
 
