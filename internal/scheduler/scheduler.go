@@ -88,7 +88,13 @@ func New(cfg Config) (*Scheduler, error) {
 // were claimed but not started, resetting next_check_at to their claim time
 // (FR-33 AC4). It returns the release error, if any, after every group has
 // been attempted.
+//
+// The claim time passed to ClaimDue is the tick's own time on a grid that
+// starts when Run is called (see tickTime), not the moment the tick ran.
 func (s *Scheduler) Run(ctx context.Context) error {
+	// Read before the ticker starts, so every tick fires at or after
+	// start + k·tick on the clock and tickTime maps it to tick k.
+	start := s.clock.Now()
 	t := time.NewTicker(s.tick)
 	defer t.Stop()
 	for {
@@ -96,19 +102,34 @@ func (s *Scheduler) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return s.stop(ctx)
 		case <-t.C:
-			s.runTick(ctx)
+			s.runTick(ctx, tickTime(start, s.clock.Now(), s.tick))
 		}
 	}
 }
 
-// runTick performs one claim-and-submit round.
-func (s *Scheduler) runTick(ctx context.Context) {
+// tickTime returns the claim time of the tick running at now: the latest
+// point start + k·tick not after now. Claiming at the tick's own time rather
+// than at now keeps next_check_at = claim time + interval on the tick grid,
+// so a site with an interval that is a multiple of the tick is due exactly
+// on a later tick; with now, the few milliseconds each tick runs late would
+// push it to the tick after (FR-10 AC4). A clock that moved backwards gives
+// now.
+func tickTime(start, now time.Time, tick time.Duration) time.Time {
+	elapsed := now.Sub(start)
+	if elapsed < 0 {
+		return now
+	}
+	return start.Add(elapsed - elapsed%tick)
+}
+
+// runTick performs one claim-and-submit round with claim time now.
+func (s *Scheduler) runTick(ctx context.Context, now time.Time) {
 	free := s.pool.Free()
 	if free <= 0 {
 		s.logger.Debug("no free worker, tick skipped")
 		return
 	}
-	jobs, err := s.src.ClaimDue(ctx, s.clock.Now(), free)
+	jobs, err := s.src.ClaimDue(ctx, now, free)
 	if err != nil {
 		if ctx.Err() != nil {
 			return // shutting down; not a DB failure

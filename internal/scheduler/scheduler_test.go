@@ -479,3 +479,83 @@ func TestSchedulerReleasesJobsThePoolRejects(t *testing.T) {
 		}
 	})
 }
+
+// scriptedClock returns its times in order and then repeats the last one.
+type scriptedClock struct {
+	mu    sync.Mutex
+	times []time.Time
+}
+
+func (c *scriptedClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.times[0]
+	if len(c.times) > 1 {
+		c.times = c.times[1:]
+	}
+	return now
+}
+
+func TestTickTime(t *testing.T) {
+	t.Parallel()
+	start := claimTime
+	tests := []struct {
+		name string
+		now  time.Time
+		want time.Time
+	}{
+		{"at start", start, start},
+		{"on a tick", start.Add(3 * testTick), start.Add(3 * testTick)},
+		{"just after a tick", start.Add(2*testTick + time.Microsecond), start.Add(2 * testTick)},
+		{"just before a tick", start.Add(2*testTick - time.Microsecond), start.Add(testTick)},
+		{"clock moved backwards", start.Add(-testTick / 2), start.Add(-testTick / 2)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tickTime(start, tt.now, testTick); !got.Equal(tt.want) {
+				t.Errorf("tickTime(start, start%+v) = start%+v, want start%+v",
+					tt.now.Sub(start), got.Sub(start), tt.want.Sub(start))
+			}
+		})
+	}
+}
+
+// FR-10 AC4: the claim time is the tick's own time, however late the tick
+// runs, so next_check_at = claim time + interval stays on the tick grid.
+func TestSchedulerClaimsAtTickTime(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		start := claimTime
+		clk := &scriptedClock{times: []time.Time{
+			start, // read by Run before the ticker starts
+			start.Add(testTick + 3*testTick/10),
+			start.Add(2*testTick + time.Microsecond),
+			start.Add(4*testTick - time.Microsecond), // just under a tick late
+		}}
+		src := &fakeSource{claim: claimN()}
+		pool := &fakePool{free: 1}
+		s, err := New(Config{Source: src, Pool: pool, Tick: testTick, Clock: clk})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		step, stop := run(t, s)
+		step()
+		step()
+		step()
+		if err := stop(); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+
+		claims := src.claimCalls()
+		want := []time.Time{start.Add(testTick), start.Add(2 * testTick), start.Add(3 * testTick)}
+		if len(claims) != len(want) {
+			t.Fatalf("claims = %d, want %d", len(claims), len(want))
+		}
+		for i, w := range want {
+			if !claims[i].now.Equal(w) {
+				t.Errorf("claim %d at start%+v, want start%+v", i, claims[i].now.Sub(start), w.Sub(start))
+			}
+		}
+	})
+}

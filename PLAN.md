@@ -627,7 +627,7 @@ of them before the affected task starts.
   refused. E2E-6: `MAX_TIMEOUT=30s`, site interval 60 / timeout 30, target sleeps 60 s, `SHUTDOWN_TIMEOUT=5s`; cancel
   1 s after the check starts → `Run` returns within 5.5 s and no `checks` row exists for the site.
 - **Definition of done:**
-  - [ ] All four tests pass 5 times in a row (`-count=5`) locally.
+  - [x] All four tests pass 5 times in a row (`-count=5`) locally.
 - **Verification:** `go test -race -tags e2e -count=5 -run 'Scheduling|Shutdown|E2E6' ./test/e2e/...`
 - **Commit message:** `test(e2e): cover scheduling cadence and graceful shutdown`
 
