@@ -481,8 +481,8 @@ of them before the affected task starts.
   `parseTimeParam` (RFC 3339 with offset → UTC), `parseID` (positive int64 → else `invalid_path_param`), and
   `pageEnvelope(items, more bool, lastKey)` producing `{"items":[…],"next_cursor":…|null}`.
 - **Definition of done:**
-  - [ ] Table tests for every helper incl. boundaries (`limit=0,1,200,201`, garbage cursor, negative id, `id=abc`).
-  - [ ] Cursor round-trip preserves microsecond time precision.
+  - [x] Table tests for every helper incl. boundaries (`limit=0,1,200,201`, garbage cursor, negative id, `id=abc`).
+  - [x] Cursor round-trip preserves microsecond time precision.
 - **Verification:** `go test -race ./internal/httpapi/...`
 - **Commit message:** `feat(httpapi): add cursor pagination and query parameter parsing`
 
