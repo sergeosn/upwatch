@@ -1332,7 +1332,7 @@ of them before the affected task starts.
     known limitations and roadmap, license.
 - **Definition of done:**
   - [ ] Workflow validates (`actionlint` locally if available, or a dry run on a test tag in a fork); the human approves before the first real tag push.
-  - [ ] README section order matches §14.3; every command re-run on a clean clone.
+  - [x] README section order matches §14.3; every command re-run on a clean clone.
 - **Verification:** push tag `v0.0.0-rc1` on a branch after human approval; image appears in GHCR and `docker run ghcr.io/sergeosn/upwatch:v0.0.0-rc1 version` prints that version; follow the README on a fresh clone; `grep -n '^## ' README.md` shows the required order
 - **Commit message:** `ci: publish container image on version tags and finalize README`
 

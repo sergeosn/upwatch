@@ -9,20 +9,16 @@ Self-hosted website uptime monitor: register HTTP(S) URLs through a REST API and
 
 ## Features
 
-- REST API for the full site lifecycle: create, list (filters, cursor pagination), get, update, pause/resume, delete; a configurable site limit.
-- Each site is checked with an HTTP `GET` on its own interval and timeout; transient failures (timeout, DNS, connection, 5xx) are retried.
+- REST API for the full site lifecycle: create, list (filters, cursor pagination), get, update, pause/resume, delete; RFC 9457 errors, `X-Request-ID`, optional bearer-token authentication.
+- HTTP `GET` checks on each site's own interval and timeout, with retries for transient failures (timeout, DNS, connection, 5xx) and a redirect limit.
 - Status `unknown` / `up` / `down` with hysteresis: 3 failures in a row to go down, 2 successes to come back up.
-- Incidents and history: every outage is recorded from the first failed to the first successful check; paginated check and incident history, uptime percentage, downtime and p95 response time per period.
-- Telegram notifications for DOWN/UP through a transactional outbox: retries with backoff, strict order, flapping protection, delivered after a crash or restart.
-- SSRF protection: internal addresses are rejected at registration and blocked again at dial time.
-- Database-driven scheduler (`FOR UPDATE SKIP LOCKED`) with a bounded worker pool.
-- Errors as RFC 9457 `application/problem+json`; `X-Request-ID` on every response and one access log line per request.
-- Configuration from defaults, an optional YAML file and `UPWATCH_*` environment variables; embedded migrations.
-- Prometheus metrics at `/metrics` (checks, durations, transitions, notifications, HTTP requests, DB pool, per-site `up`); a Prometheus server is part of the compose stack.
-- Optional bearer-token authentication for the API (`API_TOKEN`); health probes and metrics stay open.
-- Data retention: old checks and delivered notifications are deleted in batches; incidents are kept.
-- Survives database outages: the process keeps running, `/readyz` reports `503`, and checks resume when the database returns.
-- Graceful shutdown; single static binary in a distroless, non-root image with `/healthz` and `/readyz` probes.
+- History: every check and every outage (incident) is stored; uptime percentage, downtime and p95 response time for any period.
+- Telegram notifications for DOWN/UP through a transactional outbox: retries with backoff, strict order, nothing lost on a crash or restart.
+- Flapping protection: a site that keeps changing state gets one FLAPPING message instead of a stream of DOWN/UP messages.
+- SSRF protection: internal addresses are rejected at registration and blocked again at dial time (redirects and DNS rebinding included).
+- Database-driven scheduler (`FOR UPDATE SKIP LOCKED`) with a bounded worker pool; 1000 sites at a 60 s interval use 0.013 CPU cores and 30 MiB of memory ([load test](docs/loadtest.md)).
+- Prometheus metrics at `/metrics`, with a Prometheus server in the compose stack.
+- Built for operations: data retention, survives database outages, graceful shutdown, embedded migrations, a single static binary in a distroless non-root image.
 
 ## Architecture
 
@@ -136,70 +132,6 @@ Stop the stack (`docker compose down -v` also deletes the database):
 docker compose down
 ```
 
-## Metrics and Prometheus
-
-`GET /metrics` serves every metric of [SPEC.md §10](SPEC.md#10-prometheus-metrics) in the Prometheus text format; it needs no token.
-
-```bash
-curl -s localhost:8080/metrics | grep ^upwatch_
-```
-
-The main series:
-
-| Metric | What it shows |
-|--------|---------------|
-| `upwatch_site_up{site_id}` | `1` = up, `0` = down, for every enabled site with a known status |
-| `upwatch_checks_total{result, error_kind}` | Finished checks, by outcome and error kind |
-| `upwatch_check_duration_seconds{result}` | Check duration histogram |
-| `upwatch_state_transitions_total{to}` | Status changes to `up` / `down` |
-| `upwatch_notifications_created_total{kind}` / `upwatch_notifications_send_total{kind, outcome}` | Notifications queued / send attempts |
-| `upwatch_retention_deleted_total{table}` | Rows deleted by the retention job |
-| `upwatch_http_requests_total{method, route, code}` / `upwatch_http_request_duration_seconds{method, route}` | API traffic |
-| `upwatch_notifications_pending`, `upwatch_scheduler_lag_seconds`, `upwatch_workers_busy`, `upwatch_db_pool_conns{state}` | Backlog and saturation |
-
-The compose stack runs Prometheus ([`deploy/prometheus/prometheus.yml`](deploy/prometheus/prometheus.yml)), which scrapes `upwatch:8080/metrics` every 15 s.
-Check that the target is healthy (`"health":"up"` within about 30 s of startup):
-
-```bash
-curl -s localhost:9090/api/v1/targets | grep -o '"health":"[a-z]*"'
-```
-
-**Demo.** Open <http://localhost:9090>, enter `upwatch_site_up` and press *Execute*: every enabled site appears with `1` (up) or `0` (down).
-Other useful queries: `sum by (error_kind) (rate(upwatch_checks_total{result="failure"}[5m]))` (failure rate by cause) and `histogram_quantile(0.95, sum by (le) (rate(upwatch_check_duration_seconds_bucket[5m])))` (p95 check duration).
-
-## Authentication
-
-By default the API is open and upwatch logs one `WARN` at startup: `API authentication disabled`.
-To protect it, set `UPWATCH_API_TOKEN` in `.env` to a token of at least 32 characters and restart the stack:
-
-```bash
-sed -i.bak "s/^UPWATCH_API_TOKEN=.*/UPWATCH_API_TOKEN=$(openssl rand -hex 32)/" .env && rm .env.bak
-```
-
-```bash
-docker compose up -d
-```
-
-Every `/api/v1` request then needs the header `Authorization: Bearer <token>`; without it, or with a wrong token, the answer is `401` with `code: "unauthorized"` and `WWW-Authenticate: Bearer`:
-
-```bash
-curl -si localhost:8080/api/v1/sites | head -1
-```
-
-```bash
-curl -s localhost:8080/api/v1/sites -H "Authorization: Bearer $(grep ^UPWATCH_API_TOKEN= .env | cut -d= -f2)" | jq
-```
-
-`/healthz`, `/readyz` and `/metrics` never need the token, so probes and Prometheus keep working.
-The token is compared in constant time, masked in the startup configuration summary and never logged; a token shorter than 32 characters stops startup with exit code 2.
-
-## Data retention
-
-Checks pile up quickly (a site checked every 30 s writes about 2 900 rows a day), so upwatch deletes old data:
-every `RETENTION_INTERVAL` (default `1h`) it deletes checks and `sent`/`failed` notifications older than `RETENTION` (default `720h`, 30 days), `RETENTION_BATCH` rows per transaction.
-Incidents and pending notifications are never deleted, so the incident history and the uptime report's `incident_count` and `downtime_seconds` survive, while check-based figures cover only the retained period.
-Set `UPWATCH_RETENTION=0` to keep everything. Deleted rows are counted in `upwatch_retention_deleted_total{table}`.
-
 ## Telegram setup
 
 upwatch sends a message when a site goes down, when it recovers, and when it starts or stops flapping.
@@ -290,7 +222,7 @@ All endpoints are JSON under `/api/v1`; errors are `application/problem+json` wi
 `POST` and `PATCH` require `Content-Type: application/json` and bodies up to 64 KiB.
 Every response carries an `X-Request-ID` header (a valid incoming one is reused).
 When `API_TOKEN` is set, `/api/v1` requests need `Authorization: Bearer <token>` ([Authentication](#authentication)).
-The full contract is [SPEC.md §7](SPEC.md#7-rest-api-contract).
+The machine-readable description is [`api/openapi.yaml`](api/openapi.yaml) (OpenAPI 3.1, linted in CI); the full contract is [SPEC.md §7](SPEC.md#7-rest-api-contract).
 
 | Method | Path | Purpose |
 |--------|------|---------|
@@ -305,43 +237,91 @@ The full contract is [SPEC.md §7](SPEC.md#7-rest-api-contract).
 | `GET` | `/healthz` / `/readyz` | Liveness / readiness probes (no token needed) |
 | `GET` | `/metrics` | Prometheus metrics (no token needed) |
 
+### Authentication
+
+By default the API is open and upwatch logs one `WARN` at startup: `API authentication disabled`.
+To protect it, set `UPWATCH_API_TOKEN` in `.env` to a token of at least 32 characters and restart the stack:
+
+```bash
+sed -i.bak "s/^UPWATCH_API_TOKEN=.*/UPWATCH_API_TOKEN=$(openssl rand -hex 32)/" .env && rm .env.bak
+```
+
+```bash
+docker compose up -d
+```
+
+Every `/api/v1` request then needs the header `Authorization: Bearer <token>`; without it, or with a wrong token, the answer is `401` with `code: "unauthorized"` and `WWW-Authenticate: Bearer`:
+
+```bash
+curl -si localhost:8080/api/v1/sites | head -1
+```
+
+```bash
+curl -s localhost:8080/api/v1/sites -H "Authorization: Bearer $(grep ^UPWATCH_API_TOKEN= .env | cut -d= -f2)" | jq
+```
+
+`/healthz`, `/readyz` and `/metrics` never need the token, so probes and Prometheus keep working.
+The token is compared in constant time, masked in the startup configuration summary and never logged; a token shorter than 32 characters stops startup with exit code 2.
+
+### Metrics and Prometheus
+
+`GET /metrics` serves every metric of [SPEC.md §10](SPEC.md#10-prometheus-metrics) in the Prometheus text format; it needs no token.
+
+```bash
+curl -s localhost:8080/metrics | grep ^upwatch_
+```
+
+The main series:
+
+| Metric | What it shows |
+|--------|---------------|
+| `upwatch_site_up{site_id}` | `1` = up, `0` = down, for every enabled site with a known status |
+| `upwatch_checks_total{result, error_kind}` | Finished checks, by outcome and error kind |
+| `upwatch_check_duration_seconds{result}` | Check duration histogram |
+| `upwatch_state_transitions_total{to}` | Status changes to `up` / `down` |
+| `upwatch_notifications_created_total{kind}` / `upwatch_notifications_send_total{kind, outcome}` | Notifications queued / send attempts |
+| `upwatch_retention_deleted_total{table}` | Rows deleted by the retention job |
+| `upwatch_http_requests_total{method, route, code}` / `upwatch_http_request_duration_seconds{method, route}` | API traffic |
+| `upwatch_notifications_pending`, `upwatch_scheduler_lag_seconds`, `upwatch_workers_busy`, `upwatch_db_pool_conns{state}` | Backlog and saturation |
+
+The compose stack runs Prometheus ([`deploy/prometheus/prometheus.yml`](deploy/prometheus/prometheus.yml)), which scrapes `upwatch:8080/metrics` every 15 s.
+Check that the target is healthy (`"health":"up"` within about 30 s of startup):
+
+```bash
+curl -s localhost:9090/api/v1/targets | grep -o '"health":"[a-z]*"'
+```
+
+**Demo.** Open <http://localhost:9090>, enter `upwatch_site_up` and press *Execute*: every enabled site appears with `1` (up) or `0` (down).
+Other useful queries: `sum by (error_kind) (rate(upwatch_checks_total{result="failure"}[5m]))` (failure rate by cause) and `histogram_quantile(0.95, sum by (le) (rate(upwatch_check_duration_seconds_bucket[5m])))` (p95 check duration).
+
 ## Configuration
 
 Every setting is an environment variable `UPWATCH_<NAME>` or a lower-case key in a YAML file passed with `-config` (or `UPWATCH_CONFIG_FILE`).
 Precedence: default < YAML file < environment. Durations use Go syntax (`500ms`, `30s`, `1h`).
-[`.env.example`](.env.example) and [`config.example.yaml`](config.example.yaml) list every setting with its default; the full reference with constraints is [SPEC.md §11](SPEC.md#11-configuration).
 An invalid value stops startup with exit code 2 and a list of every invalid key.
+The ten settings you are most likely to change:
 
 | Name | Default | Description |
 |------|---------|-------------|
-| `DATABASE_URL` | — (required) | PostgreSQL DSN, e.g. `postgres://upwatch:upwatch@postgres:5432/upwatch?sslmode=disable` |
+| `DATABASE_URL` | — (required) | PostgreSQL DSN, e.g. `postgres://upwatch:upwatch@postgres:5432/upwatch?sslmode=disable` (compose sets it) |
 | `HTTP_ADDR` | `:8080` | API, health probe and metrics listener |
 | `API_TOKEN` | empty | Bearer token for `/api/v1` (at least 32 characters); empty = no authentication ([Authentication](#authentication)) |
-| `HTTP_READ_HEADER_TIMEOUT` / `HTTP_READ_TIMEOUT` / `HTTP_WRITE_TIMEOUT` / `HTTP_IDLE_TIMEOUT` | `5s` / `10s` / `30s` / `60s` | HTTP server timeouts |
-| `DB_MAX_CONNS` | `10` | Connection pool size (2–100) |
-| `DB_CONNECT_TIMEOUT` | `30s` | How long to retry the first database connection |
-| `MIGRATE_ON_START` | `true` | Apply migrations when `serve` starts |
-| `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
-| `LOG_FORMAT` | `json` | `json` or `text` |
-| `SCHEDULER_TICK` | `1s` | How often due sites are claimed (100ms–10s) |
+| `TELEGRAM_BOT_TOKEN` | empty | Telegram bot token; empty together with `TELEGRAM_CHAT_ID` = log mode ([Telegram setup](#telegram-setup)) |
+| `TELEGRAM_CHAT_ID` | empty | Chat that receives notifications: an integer ID or `@channelname` |
+| `DEFAULT_INTERVAL` | `60s` | Check interval for a site created without one (allowed range `MIN_INTERVAL`–`MAX_INTERVAL`, `30s`–`1h`) |
 | `WORKER_COUNT` | `50` | Concurrent checks (1–500) |
-| `MAX_SITES` | `1000` | Maximum number of sites (1–100000) |
-| `SSRF_ALLOW_PRIVATE` | `false` | Allow registering and checking internal addresses (loopback, private, link-local, …) |
-| `DEFAULT_INTERVAL` | `60s` | Check interval for a site created without one |
-| `MIN_INTERVAL` / `MAX_INTERVAL` | `30s` / `1h` | Allowed range of a site's interval |
-| `DEFAULT_TIMEOUT` / `MAX_TIMEOUT` | `10s` / `30s` | Default and maximum check timeout |
-| `CHECK_RETRIES` | `1` | Extra attempts after a timeout, DNS or connection error or a 5xx response (0–3) |
-| `CHECK_RETRY_DELAY` | `2s` | Pause between attempts (0–10s). With retries, `timeout × (1 + retries) + retries × delay` must fit in the interval |
-| `CHECK_MAX_REDIRECTS` | `5` | Redirects followed per check (0–10) |
-| `CHECK_MAX_BODY_BYTES` | `1048576` | Response body bytes read per check |
-| `FAILURE_THRESHOLD` | `3` | Consecutive failures before a site is `down` |
-| `RECOVERY_THRESHOLD` | `2` | Consecutive successes before a `down` site is `up` again |
-| `FLAP_THRESHOLD` / `FLAP_WINDOW` | `4` / `30m` | State changes within the window that make a site flapping (`0` turns detection off) |
-| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | empty | Telegram bot and chat for notifications; both empty = log mode ([Telegram setup](#telegram-setup)) |
-| `NOTIFY_BACKOFF_BASE` / `NOTIFY_BACKOFF_MAX` | `5s` / `5m` | Retry delay of a failed notification, doubling up to the maximum |
-| `NOTIFY_MAX_ATTEMPTS` / `NOTIFY_MAX_AGE` | `20` / `24h` | When an undeliverable notification is given up |
-| `RETENTION` / `RETENTION_INTERVAL` / `RETENTION_BATCH` | `720h` / `1h` / `10000` | Delete checks and sent/failed notifications older than `RETENTION` (`0` = keep forever) every interval, in batches; incidents are kept |
-| `SHUTDOWN_TIMEOUT` | `30s` | Deadline for graceful shutdown |
+| `FAILURE_THRESHOLD` | `3` | Consecutive failed checks before a site is `down` |
+| `RECOVERY_THRESHOLD` | `2` | Consecutive successful checks before a `down` site is `up` again |
+| `SSRF_ALLOW_PRIVATE` | `false` | Allow registering and checking internal addresses (loopback, private, link-local, …); local demos only |
+
+Every other setting (HTTP and database timeouts, retries, redirects, flapping, notification backoff, retention, logging, shutdown) is listed with its default in [`.env.example`](.env.example) and [`config.example.yaml`](config.example.yaml); the full reference with allowed ranges is [SPEC.md §11](SPEC.md#11-configuration).
+
+### Data retention
+
+Checks pile up quickly (a site checked every 30 s writes about 2 900 rows a day), so upwatch deletes old data:
+every `RETENTION_INTERVAL` (default `1h`) it deletes checks and `sent`/`failed` notifications older than `RETENTION` (default `720h`, 30 days), `RETENTION_BATCH` rows per transaction.
+Incidents and pending notifications are never deleted, so the incident history and the uptime report's `incident_count` and `downtime_seconds` survive, while check-based figures cover only the retained period.
+Set `UPWATCH_RETENTION=0` to keep everything. Deleted rows are counted in `upwatch_retention_deleted_total{table}`.
 
 ## Development
 
@@ -360,6 +340,7 @@ Run `make` to list every target. The main ones:
 | `make test-all` | All three test levels |
 | `make cover` / `make cover-check` | Coverage report in `coverage/` / check the coverage gates |
 | `make migrate-up` / `make migrate-down` | Apply / roll back migrations (needs `UPWATCH_DATABASE_URL`) |
+| `make loadtest` | Load test for NFR-1–NFR-3: 1000 sites for 10 minutes, then API latency (needs Docker; `LOAD_DURATION=2m` for a dry run) |
 | `make vuln` | Scan dependencies with govulncheck (same as CI) |
 | `make docker-build` | Build the `upwatch:dev` image |
 | `make up` / `make down` / `make logs` | Start (and wait for) / stop / follow the compose stack |
@@ -369,8 +350,34 @@ Test levels:
 - **Unit** (`make test`): no external services; time-based loops use `testing/synctest`.
 - **Integration** (`make test-integration`, build tag `integration`): the storage layer and app wiring against a real `postgres:17-alpine` container, including a database outage (the container is stopped and started again).
 - **End-to-end** (`make test-e2e`, build tag `e2e`): the full application with a fake target server and a fake Telegram server, covering checks, status transitions, incidents, uptime, pausing, the site limit, SSRF blocking, scheduling cadence, graceful shutdown, notification delivery, Telegram outages, flapping, delivery after a `kill -9` (the binary runs as a subprocess), the metrics after an outage, and API authentication.
+- **Load** (`make loadtest`, build tag `load`): the release binary as a subprocess against 1000 sites, plus API latency on 30 days of history; the latest results are in [`docs/loadtest.md`](docs/loadtest.md).
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs lint, the three test levels, the coverage gates, govulncheck, the image build and the OpenAPI lint on every push and pull request.
+Pushing a tag `v*` runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds the image with the tag as its version and publishes it as `ghcr.io/sergeosn/upwatch:<tag>`.
 
 The binary also has a small CLI: `upwatch serve` (default), `upwatch migrate up|down|status`, `upwatch healthcheck` (used by the Docker `HEALTHCHECK`) and `upwatch version`.
+
+## Design decisions
+
+The main decisions are recorded as ADRs in [`docs/adr/`](docs/adr/):
+
+- [DB-driven scheduler](docs/adr/0001-db-driven-scheduler.md): `sites.next_check_at` plus a claim query with `FOR UPDATE SKIP LOCKED` instead of in-memory timers, so the schedule survives restarts and a site is never checked twice at once.
+- [Transactional outbox](docs/adr/0002-transactional-outbox.md): a notification is inserted in the same transaction as the status change and delivered by one dispatcher, so no message is lost and none is sent for a change that did not commit.
+- [Hysteresis and flap detection](docs/adr/0003-hysteresis-and-flap-detection.md): thresholds filter single blips, and a flapping mode derived from the incident history limits messages from unstable sites.
+- [SSRF guard at dial time](docs/adr/0004-ssrf-guard-at-dial-time.md): the address is checked when the connection is opened, which covers redirects and DNS rebinding; a check at registration gives early feedback.
+- [Minimal dependencies](docs/adr/0005-minimal-dependencies.md): standard library first, plus pgx, goose, the Prometheus client, a YAML parser and testcontainers.
+
+## Known limitations and roadmap
+
+Known limitations:
+
+- **Single replica.** The claim query is safe with several instances, but the notification dispatcher is not coordinated and only one replica is tested and supported.
+- **At-least-once notifications.** If the process dies after Telegram accepted a message and before it was marked as sent, the message is sent again after restart. A message in retry also delays the messages behind it (strict order).
+- **No partitioning.** Checks live in one table; with 1000 sites at 60 s and the default 30-day retention that is about 43 million rows. Much longer retention would need monthly partitions.
+- HTTP(S) `GET` checks only, from one location; one Telegram chat; thresholds are global, not per site.
+- `/metrics` is served on the API port without authentication; put the service behind a reverse proxy (which also terminates TLS) in production.
+
+Possible next steps (not planned work): a "check now" endpoint, per-site thresholds, a reminder while a site stays down, metrics on a separate port, and partitioning of `checks` for long retention.
 
 ## License
 

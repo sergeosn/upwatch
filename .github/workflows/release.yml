@@ -1,0 +1,89 @@
+name: Release
+
+# Publishes the container image to GHCR when a version tag is pushed
+# (SPEC §14.1, §15 Stage 5): tag v1.2.3 → ghcr.io/<owner>/upwatch:v1.2.3.
+# The image is built with the same Dockerfile and `make docker-build` as the
+# CI `docker` job, with version, commit and date passed as build args.
+# Only actions/checkout is used, pinned to an exact commit; everything else is
+# the docker CLI that GitHub-hosted runners provide.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Compute image name and build info
+        id: meta
+        shell: bash
+        run: |
+          # GHCR needs lower-case names; github.repository keeps the owner's case.
+          repo="${GITHUB_REPOSITORY,,}"
+          {
+            echo "image=ghcr.io/${repo}:${GITHUB_REF_NAME}"
+            echo "version=${GITHUB_REF_NAME}"
+            echo "commit=${GITHUB_SHA::7}"
+            echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Build image
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          COMMIT: ${{ steps.meta.outputs.commit }}
+          DATE: ${{ steps.meta.outputs.date }}
+        run: make docker-build IMAGE="${IMAGE}" VERSION="${VERSION}" COMMIT="${COMMIT}" DATE="${DATE}"
+
+      - name: Check size, user and version (NFR-10, FR-35)
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          size="$(docker image inspect "${IMAGE}" --format '{{.Size}}')"
+          user="$(docker image inspect "${IMAGE}" --format '{{.Config.User}}')"
+          echo "size=${size} bytes user=${user}"
+          max=$((40 * 1000 * 1000))
+          if [ "${size}" -gt "${max}" ]; then
+            echo "::error::image is ${size} bytes, limit is ${max} (40 MB)"
+            exit 1
+          fi
+          if [ "${user}" != "65532:65532" ]; then
+            echo "::error::image user is '${user}', want 65532:65532"
+            exit 1
+          fi
+          out="$(docker run --rm "${IMAGE}" version)"
+          echo "${out}"
+          case "${out}" in
+            "upwatch ${VERSION} "*) ;;
+            *) echo "::error::version output does not start with 'upwatch ${VERSION}'"; exit 1 ;;
+          esac
+
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "${GITHUB_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+
+      - name: Push image
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+        run: |
+          docker push "${IMAGE}"
+          echo "Published ${IMAGE}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Log out of GHCR
+        if: always()
+        run: docker logout ghcr.io
