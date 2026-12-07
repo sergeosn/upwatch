@@ -1,7 +1,8 @@
-# Local upwatch stack (SPEC §14.2, NFR-16): Postgres + upwatch.
+# Local upwatch stack (SPEC §14.2, NFR-16): Postgres + upwatch + Prometheus.
 #
 #   docker compose up -d        # or: make up
 #   curl localhost:8080/readyz
+#   open http://localhost:9090  # Prometheus; target `upwatch` should be UP
 #
 # Settings: copy .env.example to .env and edit it (optional). Values set under
 # `environment:` below take precedence over .env.
@@ -39,6 +40,16 @@ services:
       UPWATCH_DATABASE_URL: postgres://upwatch:upwatch@postgres:5432/upwatch?sslmode=disable
     ports:
       - "8080:8080"
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.15.1
+    depends_on:
+      - upwatch
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
     restart: unless-stopped
 
 volumes:

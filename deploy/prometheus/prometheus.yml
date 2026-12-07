@@ -1,0 +1,13 @@
+# Prometheus configuration for the local compose stack (SPEC §14.1, NFR-16).
+# Scrapes upwatch's own /metrics endpoint (FR-28) every 15 s. /metrics is not
+# behind API_TOKEN (FR-29 covers /api/v1/* only), so no credentials are needed.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: upwatch
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["upwatch:8080"]

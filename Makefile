@@ -12,7 +12,10 @@ LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DA
 
 IMAGE ?= upwatch:dev
 
-.PHONY: help build run test test-integration test-e2e test-all cover cover-check lint fmt migrate-up migrate-down docker-build up down logs
+# govulncheck is run with `go run` at a pinned version, not a go.mod tool line (PLAN S-7).
+GOVULNCHECK_VERSION ?= v1.10.0
+
+.PHONY: help build run test test-integration test-e2e test-all cover cover-check lint fmt vuln migrate-up migrate-down docker-build up down logs
 
 help: ## List available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -48,7 +51,7 @@ docker-build: ## Build the container image (IMAGE, default upwatch:dev) with ver
 		--build-arg DATE=$(DATE) \
 		-t $(IMAGE) .
 
-up: ## Start the compose stack (postgres + upwatch), rebuilding the image; waits until healthy
+up: ## Start the compose stack (postgres + upwatch + prometheus), rebuilding the image; waits until healthy
 	docker compose up -d --build --wait
 
 down: ## Stop the compose stack (keeps the database volume)
@@ -72,3 +75,6 @@ lint: ## Run golangci-lint (v2, config .golangci.yml)
 
 fmt: ## Format code with gofumpt and goimports
 	$(GOLANGCI_LINT) fmt ./...
+
+vuln: ## Scan for known vulnerabilities with govulncheck (same command as CI)
+	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...

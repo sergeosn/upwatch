@@ -1230,8 +1230,8 @@ of them before the affected task starts.
     uncompressed size ≤ 40 MB (`docker image inspect --format '{{.Size}}'`), assert `.Config.User` is `65532:65532`,
     run `version`. `make vuln` mirrors the CI command.
 - **Definition of done:**
-  - [ ] After `docker compose up -d`, `curl -s localhost:9090/api/v1/targets` shows job `upwatch` with `"health":"up"` within 60 s.
-  - [ ] Both CI jobs green; total CI wall time ≤ 10 min (note it in the PR).
+  - [x] After `docker compose up -d`, `curl -s localhost:9090/api/v1/targets` shows job `upwatch` with `"health":"up"` within 60 s.
+  - [x] Both CI jobs green; total CI wall time ≤ 10 min (note it in the PR).
 - **Verification:** `make up && sleep 30 && curl -s localhost:9090/api/v1/targets | grep -o '"health":"up"'`; `make vuln`; `make docker-build && docker image inspect upwatch:dev --format '{{.Size}} {{.Config.User}}'`
 - **Commit message:** `build: add Prometheus to compose and govulncheck and image jobs to CI`
 

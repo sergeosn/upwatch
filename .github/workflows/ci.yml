@@ -93,3 +93,38 @@ jobs:
           merge-multiple: true
       - name: Coverage gate (NFR-14)
         run: make cover-check
+
+  vuln:
+    name: vuln
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: govulncheck (NFR-10)
+        run: make vuln
+
+  docker:
+    name: docker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build image
+        run: make docker-build IMAGE=upwatch:ci
+      - name: Check size and user (NFR-10)
+        run: |
+          size="$(docker image inspect upwatch:ci --format '{{.Size}}')"
+          user="$(docker image inspect upwatch:ci --format '{{.Config.User}}')"
+          echo "size=${size} bytes user=${user}"
+          max=$((40 * 1000 * 1000))
+          if [ "${size}" -gt "${max}" ]; then
+            echo "::error::image is ${size} bytes, limit is ${max} (40 MB)"
+            exit 1
+          fi
+          if [ "${user}" != "65532:65532" ]; then
+            echo "::error::image user is '${user}', want 65532:65532"
+            exit 1
+          fi
+      - name: Run version
+        run: docker run --rm upwatch:ci version
