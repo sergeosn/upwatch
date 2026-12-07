@@ -989,8 +989,8 @@ of them before the affected task starts.
   - `WithMeta(ctx, kind, siteID)` / `metaFrom(ctx)` carry notification metadata (S-2). `LogNotifier.Send` writes one
     INFO line `msg="notification"` with `kind`, `site_id`, `text`, and returns nil.
 - **Definition of done:**
-  - [ ] Nominal sequence 5s,10s,20s,40s,80s,160s,300s,300s with `J=1`; bounds hold for `J` at 0.8 and 1.2; never exceeds max; `n=100` does not overflow.
-  - [ ] Log notifier test captures the JSON log line and asserts all fields; `Send` returns nil.
+  - [x] Nominal sequence 5s,10s,20s,40s,80s,160s,300s,300s with `J=1`; bounds hold for `J` at 0.8 and 1.2; never exceeds max; `n=100` does not overflow.
+  - [x] Log notifier test captures the JSON log line and asserts all fields; `Send` returns nil.
 - **Verification:** `go test -race ./internal/notify/... -run 'Backoff|Log'`
 - **Commit message:** `feat(notify): add backoff, notifier errors and the log notifier`
 
