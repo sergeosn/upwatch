@@ -1,0 +1,38 @@
+# golangci-lint v2 configuration. Linters and formatters: SPEC.md §14.2.
+version: "2"
+
+run:
+  build-tags:
+    - integration
+    - e2e
+    - load
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - staticcheck
+    - unused
+    - ineffassign
+    - gosec
+    - bodyclose
+    - noctx
+    - errorlint
+    - rowserrcheck
+    - sqlclosecheck
+    - contextcheck
+    - misspell
+    - revive
+    - gocritic
+    - nilerr
+    - copyloopvar
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/sergeosn/upwatch
