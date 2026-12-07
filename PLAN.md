@@ -590,10 +590,10 @@ of them before the affected task starts.
   nil → 0. `healthcheck` does `GET http://127.0.0.1:<port of HTTP_ADDR>/healthz` with a 2 s timeout. `version` prints
   `upwatch <version> (commit <sha>, built <date>, <runtime.Version()>)`.
 - **Definition of done:**
-  - [ ] FR-35 AC2: output matches the regex of the spec (test).
-  - [ ] AC1: unknown command → 2; invalid config → 2.
-  - [ ] AC3: healthcheck → 0 against an `httptest` server on the configured port, 1 when nothing listens, 1 when the handler sleeps 3 s.
-  - [ ] AC4: `migrate status` with an unreachable DB (`DB_CONNECT_TIMEOUT=1s`) → 1; with a migrated DB → 0 (integration-tagged test in `main_integration_test.go`).
+  - [x] FR-35 AC2: output matches the regex of the spec (test).
+  - [x] AC1: unknown command → 2; invalid config → 2.
+  - [x] AC3: healthcheck → 0 against an `httptest` server on the configured port, 1 when nothing listens, 1 when the handler sleeps 3 s.
+  - [x] AC4: `migrate status` with an unreachable DB (`DB_CONNECT_TIMEOUT=1s`) → 1; with a migrated DB → 0 (integration-tagged test in `main_integration_test.go`).
 - **Verification:** `go test -race ./cmd/...`; `make build && ./bin/upwatch version`; `./bin/upwatch nope; echo $?` → `2`
 - **Commit message:** `feat(cli): add serve, migrate, healthcheck and version commands`
 

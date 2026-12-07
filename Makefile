@@ -4,13 +4,19 @@ BIN           := bin/upwatch
 GOLANGCI_LINT ?= golangci-lint
 COVER_DIR     := coverage
 
-.PHONY: help build run test test-integration cover cover-check lint fmt
+# Build information embedded with -ldflags -X (FR-35 `upwatch version`).
+VERSION ?= $(shell git describe --tags --always 2>/dev/null || echo dev)
+COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
+DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
+
+.PHONY: help build run test test-integration cover cover-check lint fmt migrate-up migrate-down
 
 help: ## List available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 build: ## Build the binary into bin/upwatch
-	go build -trimpath -o $(BIN) ./cmd/upwatch
+	go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN) ./cmd/upwatch
 
 run: build ## Build and run the local binary (pass arguments with ARGS=...)
 	./$(BIN) $(ARGS)
@@ -21,6 +27,12 @@ test: ## Run unit tests with the race detector
 test-integration: ## Run unit + integration tests (needs Docker); writes coverage/integration.out
 	@mkdir -p $(COVER_DIR)
 	go test -race -count=1 -shuffle=on -tags integration -covermode=atomic -coverpkg=./internal/... -coverprofile=$(COVER_DIR)/integration.out ./...
+
+migrate-up: build ## Apply pending migrations (needs UPWATCH_DATABASE_URL or a config file)
+	./$(BIN) migrate up
+
+migrate-down: build ## Roll back the latest migration (needs UPWATCH_DATABASE_URL or a config file)
+	./$(BIN) migrate down
 
 cover: ## Run unit tests with coverage of ./internal/... (profile + HTML in coverage/)
 	@mkdir -p $(COVER_DIR)
