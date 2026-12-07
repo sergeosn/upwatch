@@ -932,9 +932,9 @@ of them before the affected task starts.
     `StatusChangedAt ≤ CheckedAt − FlapWindow` → `flapping = false`, `flapping_end`; otherwise `down` for rows 3/6, `up`
     for row 9, none for `unknown → up`. `FlapThreshold = 0` disables detection. At most one notification per check.
 - **Definition of done:**
-  - [ ] up/down/up integration test covers version 3; `Valid()` table test.
-  - [ ] The §8.6 example timeline is a table test (10:00 … 10:52) with the expected notifications.
-  - [ ] AC4 (threshold 0) and `unknown → up` / `unknown → down` cases covered; `monitor` coverage ≥ 95 %.
+  - [x] up/down/up integration test covers version 3; `Valid()` table test.
+  - [x] The §8.6 example timeline is a table test (10:00 … 10:52) with the expected notifications.
+  - [x] AC4 (threshold 0) and `unknown → up` / `unknown → down` cases covered; `monitor` coverage ≥ 95 %.
 - **Verification:** `go test -race -tags integration -run Migrat ./internal/storage/postgres/...`; `go test -race -cover ./internal/domain/... ./internal/monitor/...`
 - **Commit message:** `feat(monitor): add notifications table and decide flapping and notifications`
 

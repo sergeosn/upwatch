@@ -44,8 +44,9 @@ func TestMigrateUpDownUp(t *testing.T) {
 	}{
 		{[]string{"migrate", "up"}, "OK up 00001_sites_checks.sql"},
 		{[]string{"migrate", "status"}, "applied"},
-		{[]string{"migrate", "down", "-config", cfgFile}, "OK down 00002_incidents.sql"},
+		{[]string{"migrate", "down", "-config", cfgFile}, "OK down 00003_notifications.sql"},
 		{[]string{"migrate", "status"}, "pending"},
+		{[]string{"migrate", "down"}, "OK down 00002_incidents.sql"},
 		{[]string{"migrate", "down"}, "OK down 00001_sites_checks.sql"},
 		{[]string{"migrate", "down"}, "no migrations to roll back"},
 		{[]string{"migrate", "-config", cfgFile, "up"}, "OK up 00001_sites_checks.sql"},

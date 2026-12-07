@@ -86,24 +86,30 @@ func TestMigrateUpDownUp(t *testing.T) {
 
 	out := migrate(t, dsn, MigrateUp)
 	cur, latest := versions(t, dsn)
-	if latest < 2 || cur != latest {
-		t.Fatalf("after up: version %d, want latest %d (≥ 2)", cur, latest)
+	if latest < 3 || cur != latest {
+		t.Fatalf("after up: version %d, want latest %d (≥ 3)", cur, latest)
 	}
 	if !strings.Contains(out, "OK up") {
 		t.Errorf("up report %q lacks an applied migration", out)
 	}
-	if !tablesExist(t, dsn, "sites", "checks", "incidents") {
-		t.Fatal("after up: sites/checks/incidents missing")
+	if !tablesExist(t, dsn, "sites", "checks", "incidents", "notifications") {
+		t.Fatal("after up: sites/checks/incidents/notifications missing")
 	}
 	if out := migrate(t, dsn, MigrateUp); !strings.Contains(out, "no migrations to apply") {
 		t.Errorf("second up reported %q, want no-op", out)
 	}
 
-	// down rolls back one step per call. Version 1 (00002 rolled back) keeps
+	// down rolls back one step per call. Version 2 (00003 rolled back) keeps
+	// incidents and drops notifications; version 1 (00002 rolled back) keeps
 	// the Stage 1 tables and drops incidents.
 	for i := int64(0); i < latest; i++ {
 		migrate(t, dsn, MigrateDown)
-		if cur, _ := versions(t, dsn); cur == 1 {
+		switch cur, _ := versions(t, dsn); cur {
+		case 2:
+			if !tablesExist(t, dsn, "sites", "checks", "incidents") || tablesExist(t, dsn, "notifications") {
+				t.Fatal("at version 2: want sites, checks and incidents without notifications")
+			}
+		case 1:
 			if !tablesExist(t, dsn, "sites", "checks") || tablesExist(t, dsn, "incidents") {
 				t.Fatal("at version 1: want sites and checks without incidents")
 			}
@@ -123,12 +129,12 @@ func TestMigrateUpDownUp(t *testing.T) {
 	if cur, _ := versions(t, dsn); cur != latest {
 		t.Fatalf("after second up: version %d, want %d", cur, latest)
 	}
-	if !tablesExist(t, dsn, "sites", "checks", "incidents") {
-		t.Fatal("after second up: sites/checks/incidents missing")
+	if !tablesExist(t, dsn, "sites", "checks", "incidents", "notifications") {
+		t.Fatal("after second up: sites/checks/incidents/notifications missing")
 	}
 
 	status := migrate(t, dsn, MigrateStatus)
-	for _, name := range []string{"00001_sites_checks.sql", "00002_incidents.sql"} {
+	for _, name := range []string{"00001_sites_checks.sql", "00002_incidents.sql", "00003_notifications.sql"} {
 		if !strings.Contains(status, name) {
 			t.Errorf("status output %q lacks %s", status, name)
 		}
@@ -309,4 +315,117 @@ func TestHarnessReset(t *testing.T) {
 		t.Errorf("Reset changed the schema version to %d, want %d", cur, latest)
 	}
 	testDB.Reset(t)
+}
+
+// SPEC §6.4: the notifications outbox has its defaults, CHECKs and both
+// partial indexes; deleting an incident keeps its notifications
+// (incident_id SET NULL) and deleting a site removes them (CASCADE).
+func TestNotificationsSchemaConstraints(t *testing.T) {
+	testDB.Reset(t)
+	conn := rawConn(t)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+
+	var siteID, incidentID int64
+	if err := conn.QueryRow(ctx,
+		`INSERT INTO sites (name, url, interval_seconds, timeout_seconds, next_check_at, created_at, updated_at)
+		 VALUES ('s', 'https://example.com/', 60, 10, $1, $1, $1) RETURNING id`, now).Scan(&siteID); err != nil {
+		t.Fatalf("insert site: %v", err)
+	}
+	if err := conn.QueryRow(ctx,
+		`INSERT INTO incidents (site_id, started_at, cause) VALUES ($1, $2, 'timeout: t') RETURNING id`,
+		siteID, now).Scan(&incidentID); err != nil {
+		t.Fatalf("insert incident: %v", err)
+	}
+
+	insert := func(kind, message, state string, attempts int, lastError *string) error {
+		_, err := conn.Exec(ctx,
+			`INSERT INTO notifications (site_id, incident_id, kind, message, state, attempts, last_error,
+			                            next_attempt_at, created_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)`,
+			siteID, incidentID, kind, message, state, attempts, lastError, now)
+		return err
+	}
+
+	// Defaults: state pending, attempts 0.
+	var notifID int64
+	var state string
+	var attempts int
+	if err := conn.QueryRow(ctx,
+		`INSERT INTO notifications (site_id, incident_id, kind, message, next_attempt_at, created_at)
+		 VALUES ($1, $2, 'down', 'm', $3, $3) RETURNING id, state, attempts`,
+		siteID, incidentID, now).Scan(&notifID, &state, &attempts); err != nil {
+		t.Fatalf("insert with defaults: %v", err)
+	}
+	if state != string(domain.NotificationPending) || attempts != 0 {
+		t.Errorf("defaults: state %q, attempts %d; want pending and 0", state, attempts)
+	}
+
+	for _, kind := range []domain.NotificationKind{
+		domain.NotificationDown, domain.NotificationUp, domain.NotificationFlappingStart, domain.NotificationFlappingEnd,
+	} {
+		if err := insert(string(kind), "m", "sent", 1, nil); err != nil {
+			t.Errorf("kind %s: %v", kind, err)
+		}
+	}
+	if err := insert("up", strings.Repeat("é", 4096), "failed", 3, ptr(strings.Repeat("x", 512))); err != nil {
+		t.Errorf("message of 4096 characters and last_error of 512 bytes: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name      string
+		kind      string
+		message   string
+		state     string
+		attempts  int
+		lastError *string
+	}{
+		{"unknown kind", "flapping", "m", "pending", 0, nil},
+		{"unknown state", "down", "m", "queued", 0, nil},
+		{"message over 4096 characters", "down", strings.Repeat("x", 4097), "pending", 0, nil},
+		{"negative attempts", "down", "m", "pending", -1, nil},
+		{"last_error over 512 bytes", "down", "m", "failed", 1, ptr(strings.Repeat("é", 257))},
+	} {
+		err := insert(tc.kind, tc.message, tc.state, tc.attempts, tc.lastError)
+		if code, _ := pgErrCode(err); code != pgCheckViolation {
+			t.Errorf("%s: err = %v (code %q), want check violation", tc.name, err, code)
+		}
+	}
+
+	for _, idx := range []string{"notifications_pending_idx", "notifications_created_at_idx"} {
+		var pred string
+		if err := conn.QueryRow(ctx,
+			`SELECT pg_get_expr(i.indpred, i.indrelid) FROM pg_index i
+			 WHERE i.indexrelid = to_regclass($1)`, idx).Scan(&pred); err != nil {
+			t.Errorf("index %s: %v", idx, err)
+			continue
+		}
+		if !strings.Contains(pred, "state") || !strings.Contains(pred, "pending") {
+			t.Errorf("index %s predicate = %q, want a partial index on state", idx, pred)
+		}
+	}
+
+	count := func(query string, args ...any) int {
+		t.Helper()
+		var n int
+		if err := conn.QueryRow(ctx, query, args...).Scan(&n); err != nil {
+			t.Fatalf("count: %v", err)
+		}
+		return n
+	}
+	total := count(`SELECT count(*) FROM notifications WHERE site_id = $1`, siteID)
+
+	if _, err := conn.Exec(ctx, `DELETE FROM incidents WHERE id = $1`, incidentID); err != nil {
+		t.Fatalf("delete incident: %v", err)
+	}
+	if n := count(`SELECT count(*) FROM notifications WHERE site_id = $1 AND incident_id IS NULL`, siteID); n != total {
+		t.Errorf("after deleting the incident: %d of %d notifications have incident_id NULL, want all", n, total)
+	}
+
+	if _, err := conn.Exec(ctx, `DELETE FROM sites WHERE id = $1`, siteID); err != nil {
+		t.Fatalf("delete site: %v", err)
+	}
+	if n := count(`SELECT count(*) FROM notifications WHERE site_id = $1`, siteID); n != 0 {
+		t.Errorf("%d notifications left after deleting the site, want 0 (cascade)", n)
+	}
 }

@@ -8,12 +8,13 @@ import (
 	"github.com/sergeosn/upwatch/internal/domain"
 )
 
-// Policy holds the thresholds of the status state machine (SPEC §5.2, §8.4).
-//
-// Flapping fields (FlapThreshold, FlapWindow) are added in Stage 3 (PLAN S-9).
+// Policy holds the thresholds of the status state machine and of flap
+// detection (SPEC §5.2, §8.4, §8.6).
 type Policy struct {
 	FailureThreshold  int
 	RecoveryThreshold int
+	FlapThreshold     int // transitions in FlapWindow that start flapping; 0 = disabled (FR-18 AC4)
+	FlapWindow        time.Duration
 }
 
 // SiteState is the part of a site that the state machine reads and writes (SPEC §5.2).
@@ -42,27 +43,29 @@ type IncidentOpen struct {
 }
 
 // Decision is the outcome of evaluating one check (SPEC §5.2).
-//
-// Notification and flapping fields are added in Stage 3 (T-45, PLAN S-9).
 type Decision struct {
 	Next          SiteState
-	Transition    *Transition   // nil = status unchanged
-	OpenIncident  *IncidentOpen // set on a transition to down (rows 3, 6)
-	CloseIncident *time.Time    // resolved_at, close_reason "recovered" (row 9)
+	Transition    *Transition              // nil = status unchanged
+	OpenIncident  *IncidentOpen            // set on a transition to down (rows 3, 6)
+	CloseIncident *time.Time               // resolved_at, close_reason "recovered" (row 9)
+	Notification  *domain.NotificationKind // nil = none; at most one per check
 }
 
 // Evaluate applies one check result to the site state using the transition
 // table of SPEC §8.4. It is pure: no I/O, no clock.
 //
 // transitionsInWindow counts transitions in (r.CheckedAt - FlapWindow, r.CheckedAt],
-// excluding the current check. It is ignored until flapping protection lands (Stage 3).
+// excluding the current check (SPEC §6.5). It is read only when flap detection
+// is enabled.
 //
 // A transition to down opens an incident that starts at the failure streak's
 // start; a transition from down to up closes it at the success streak's start
-// (FR-17).
+// (FR-17). Incidents are recorded whether or not the site is flapping.
+//
+// Notifications follow SPEC §8.6 and §9.1: down for rows 3 and 6, up for row 9,
+// none for unknown → up; flap detection may replace or suppress them, or emit
+// flapping_end on a check without a transition.
 func Evaluate(p Policy, s SiteState, r domain.CheckResult, transitionsInWindow int) Decision {
-	_ = transitionsInWindow // used from Stage 3 (flapping protection)
-
 	next := s
 	if r.Success {
 		next.ConsecutiveFailures = 0
@@ -80,7 +83,12 @@ func Evaluate(p Policy, s SiteState, r domain.CheckResult, transitionsInWindow i
 
 	to := nextStatus(p, next)
 	if to == s.Status {
-		return Decision{Next: next}
+		d := Decision{Next: next}
+		if flapEnded(p, s, r) {
+			d.Next.Flapping = false
+			d.Notification = kindPtr(domain.NotificationFlappingEnd)
+		}
+		return d
 	}
 
 	next.Status = to
@@ -89,13 +97,40 @@ func Evaluate(p Policy, s SiteState, r domain.CheckResult, transitionsInWindow i
 		Next:       next,
 		Transition: &Transition{From: s.Status, To: to, At: r.CheckedAt},
 	}
+	var kind domain.NotificationKind
 	switch {
 	case to == domain.StatusDown: // rows 3, 6
 		d.OpenIncident = &IncidentOpen{StartedAt: streakStart(next, r), Cause: cause(r)}
+		kind = domain.NotificationDown
 	case s.Status == domain.StatusDown: // row 9
 		d.CloseIncident = timePtr(streakStart(next, r))
+		kind = domain.NotificationUp
+	default: // row 1: unknown → up never notifies and is not a counted transition (§6.5, §9.1)
+		return d
+	}
+
+	switch {
+	case p.FlapThreshold <= 0: // FR-18 AC4: detection disabled
+		d.Notification = kindPtr(kind)
+	case s.Flapping: // FR-18 AC2: silent while flapping
+	case transitionsInWindow+1 >= p.FlapThreshold: // FR-18 AC1
+		d.Next.Flapping = true
+		d.Notification = kindPtr(domain.NotificationFlappingStart)
+	default:
+		d.Notification = kindPtr(kind)
 	}
 	return d
+}
+
+// flapEnded reports whether a check without a transition clears flapping
+// (FR-18 AC3): the site is flapping and its status has been stable for at
+// least FlapWindow (status_changed_at ≤ checked_at − FlapWindow). A flapping
+// state without status_changed_at counts as stable.
+func flapEnded(p Policy, s SiteState, r domain.CheckResult) bool {
+	if p.FlapThreshold <= 0 || !s.Flapping {
+		return false
+	}
+	return s.StatusChangedAt == nil || !s.StatusChangedAt.After(r.CheckedAt.Add(-p.FlapWindow))
 }
 
 // streakStart returns the start of the streak that caused a transition
@@ -150,3 +185,5 @@ func nextStatus(p Policy, s SiteState) domain.Status {
 }
 
 func timePtr(t time.Time) *time.Time { return &t }
+
+func kindPtr(k domain.NotificationKind) *domain.NotificationKind { return &k }

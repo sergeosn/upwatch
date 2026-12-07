@@ -95,3 +95,28 @@ func TestSentinelErrorsAreDistinct(t *testing.T) {
 		}
 	}
 }
+
+func TestNotificationKindValid(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		kind domain.NotificationKind
+		want bool
+	}{
+		{domain.NotificationDown, true},
+		{domain.NotificationUp, true},
+		{domain.NotificationFlappingStart, true},
+		{domain.NotificationFlappingEnd, true},
+		{"", false},
+		{"DOWN", false},
+		{"flapping", false},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%q", tt.kind), func(t *testing.T) {
+			t.Parallel()
+			if got := tt.kind.Valid(); got != tt.want {
+				t.Errorf("NotificationKind(%q).Valid() = %v, want %v", tt.kind, got, tt.want)
+			}
+		})
+	}
+}

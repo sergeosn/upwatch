@@ -102,6 +102,7 @@ func TestEvaluate(t *testing.T) {
 				},
 				Transition:   &Transition{From: domain.StatusUnknown, To: domain.StatusDown, At: now},
 				OpenIncident: openAtStreak,
+				Notification: kindPtr(domain.NotificationDown),
 			},
 		},
 		{
@@ -118,6 +119,7 @@ func TestEvaluate(t *testing.T) {
 				},
 				Transition:   &Transition{From: domain.StatusUnknown, To: domain.StatusDown, At: now},
 				OpenIncident: openAtStreak,
+				Notification: kindPtr(domain.NotificationDown),
 			},
 		},
 		// Row 4: up + success → up.
@@ -190,6 +192,7 @@ func TestEvaluate(t *testing.T) {
 				},
 				Transition:   &Transition{From: domain.StatusUp, To: domain.StatusDown, At: now},
 				OpenIncident: openAtStreak,
+				Notification: kindPtr(domain.NotificationDown),
 			},
 		},
 		{
@@ -207,6 +210,7 @@ func TestEvaluate(t *testing.T) {
 				},
 				Transition:   &Transition{From: domain.StatusUp, To: domain.StatusDown, At: now},
 				OpenIncident: openAtStreak,
+				Notification: kindPtr(domain.NotificationDown),
 			},
 		},
 		// Row 7: down + failure → down.
@@ -266,6 +270,7 @@ func TestEvaluate(t *testing.T) {
 				},
 				Transition:    &Transition{From: domain.StatusDown, To: domain.StatusUp, At: now},
 				CloseIncident: &streak,
+				Notification:  kindPtr(domain.NotificationUp),
 			},
 		},
 		{
@@ -283,6 +288,7 @@ func TestEvaluate(t *testing.T) {
 				},
 				Transition:    &Transition{From: domain.StatusDown, To: domain.StatusUp, At: now},
 				CloseIncident: &streak,
+				Notification:  kindPtr(domain.NotificationUp),
 			},
 		},
 		// Unrelated fields pass through unchanged.
@@ -301,6 +307,7 @@ func TestEvaluate(t *testing.T) {
 				},
 				Transition:   &Transition{From: domain.StatusUp, To: domain.StatusDown, At: now},
 				OpenIncident: openAtStreak,
+				Notification: kindPtr(domain.NotificationDown),
 			},
 		},
 	}
@@ -322,20 +329,32 @@ func TestEvaluate(t *testing.T) {
 	}
 }
 
-// TestEvaluateIgnoresTransitionsInWindow pins Stage 1 behavior: flapping is
-// not evaluated until Stage 3, so the window count must not change the decision.
-func TestEvaluateIgnoresTransitionsInWindow(t *testing.T) {
+// FR-18 AC4: with FLAP_THRESHOLD = 0 the window count never changes the
+// decision, and a stored flapping flag is neither cleared nor acted on.
+func TestEvaluateFlapDisabledIgnoresTransitionsInWindow(t *testing.T) {
 	t.Parallel()
 
-	p := Policy{FailureThreshold: 3, RecoveryThreshold: 2}
+	p := Policy{FailureThreshold: 3, RecoveryThreshold: 2, FlapThreshold: 0, FlapWindow: time.Minute}
 	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
-	s := SiteState{Status: domain.StatusUp, ConsecutiveFailures: 2, StreakStartedAt: &now}
+	long := now.Add(-time.Hour)
 	r := domain.CheckResult{SiteID: 1, CheckedAt: now, ErrorKind: domain.ErrorKindTimeout}
 
-	want := Evaluate(p, s, r, 0)
-	for _, n := range []int{1, 5, 100} {
-		if got := Evaluate(p, s, r, n); !reflect.DeepEqual(got, want) {
-			t.Errorf("Evaluate(transitionsInWindow=%d) = %s, want %s", n, fmtDecision(got), fmtDecision(want))
+	for _, s := range []SiteState{
+		{Status: domain.StatusUp, ConsecutiveFailures: 2, StreakStartedAt: &now},                                           // transition
+		{Status: domain.StatusUp, ConsecutiveFailures: 2, StreakStartedAt: &now, Flapping: true},                           // transition while flagged
+		{Status: domain.StatusDown, ConsecutiveFailures: 4, StreakStartedAt: &now, Flapping: true, StatusChangedAt: &long}, // stable
+	} {
+		want := Evaluate(p, s, r, 0)
+		for _, n := range []int{1, 5, 100} {
+			if got := Evaluate(p, s, r, n); !reflect.DeepEqual(got, want) {
+				t.Errorf("state %+v: Evaluate(transitionsInWindow=%d) = %s, want %s", s, n, fmtDecision(got), fmtDecision(want))
+			}
+		}
+		if want.Next.Flapping != s.Flapping {
+			t.Errorf("state %+v: flapping changed to %t with detection disabled", s, want.Next.Flapping)
+		}
+		if want.Notification != nil && *want.Notification != domain.NotificationDown {
+			t.Errorf("state %+v: notification %s, want down or none", s, *want.Notification)
 		}
 	}
 }
@@ -477,9 +496,13 @@ func fmtDecision(d Decision) string {
 	if d.OpenIncident != nil {
 		open = fmt.Sprintf("%s %q", d.OpenIncident.StartedAt.Format(time.RFC3339Nano), d.OpenIncident.Cause)
 	}
+	notif := "<nil>"
+	if d.Notification != nil {
+		notif = string(*d.Notification)
+	}
 	n := d.Next
 	return fmt.Sprintf("{status=%s failures=%d successes=%d streak=%s flapping=%t changed=%s transition=%s "+
-		"open=%s close=%s}",
+		"open=%s close=%s notification=%s}",
 		n.Status, n.ConsecutiveFailures, n.ConsecutiveSuccesses, ts(n.StreakStartedAt), n.Flapping,
-		ts(n.StatusChangedAt), tr, open, ts(d.CloseIncident))
+		ts(n.StatusChangedAt), tr, open, ts(d.CloseIncident), notif)
 }
