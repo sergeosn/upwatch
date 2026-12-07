@@ -908,7 +908,7 @@ of them before the affected task starts.
   site (interval 1 s) gets 0 new checks in 3 s. README: remove the Stage 1 warning, document new endpoints, demo
   commands of §15 Stage 2.
 - **Definition of done:**
-  - [ ] `make test-e2e` passes; README demo commands verified against `docker compose up -d`.
+  - [x] `make test-e2e` passes; README demo commands verified against `docker compose up -d`.
 - **Verification:** `make test-e2e`
 - **Commit message:** `test(e2e): cover incidents, uptime and pausing; update README for Stage 2`
 

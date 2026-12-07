@@ -7,24 +7,18 @@ Self-hosted website uptime monitor: register HTTP(S) URLs through a REST API and
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Go Report Card](https://goreportcard.com/badge/github.com/sergeosn/upwatch)](https://goreportcard.com/report/github.com/sergeosn/upwatch)
 
-> [!WARNING]
-> **Stage 1 build — do not expose to untrusted users.**
-> There is no SSRF protection yet: anyone who can reach the API can make the
-> service send requests to internal addresses. There is no API authentication
-> either. Run it only on a trusted network.
-
 ## Features
 
-- REST API to add sites, list them (filter by status or enabled, cursor pagination) and get one site with its last check.
-- Each site is checked with an HTTP `GET` on its own interval (default 60 s) and timeout (default 10 s).
+- REST API for the full site lifecycle: create, list (filters, cursor pagination), get, update, pause/resume, delete; a configurable site limit.
+- Each site is checked with an HTTP `GET` on its own interval and timeout; transient failures (timeout, DNS, connection, 5xx) are retried.
 - Status `unknown` / `up` / `down` with hysteresis: 3 failures in a row to go down, 2 successes to come back up.
-- Every check is stored: time, HTTP status code, response time and a classified error kind.
+- Incidents: every outage is recorded from the first failed to the first successful check.
+- History and reports: paginated check and incident history, uptime percentage, downtime and p95 response time per period.
+- SSRF protection: internal addresses are rejected at registration and blocked again at dial time.
 - Database-driven scheduler (`FOR UPDATE SKIP LOCKED`) with a bounded worker pool.
-- Errors as RFC 9457 `application/problem+json`.
-- Configuration from defaults, an optional YAML file and `UPWATCH_*` environment variables.
-- Embedded database migrations, applied on start or with `upwatch migrate`.
-- Graceful shutdown: in-flight checks and requests finish within one deadline.
-- Single static binary in a distroless, non-root image; `/healthz` and `/readyz` probes.
+- Errors as RFC 9457 `application/problem+json`; `X-Request-ID` on every response and one access log line per request.
+- Configuration from defaults, an optional YAML file and `UPWATCH_*` environment variables; embedded migrations.
+- Graceful shutdown; single static binary in a distroless, non-root image with `/healthz` and `/readyz` probes.
 
 ## Architecture
 
@@ -41,12 +35,12 @@ flowchart LR
 
     sched -->|ClaimDue / Release| db
     chk -->|HTTP GET| target([Monitored sites])
-    mon -->|RecordResult: one tx<br/>check + site| db
+    mon -->|RecordResult: one tx<br/>check + site + incident| db
 ```
 
 Every `SCHEDULER_TICK` the scheduler claims the sites whose `next_check_at` has passed and hands them to the worker pool.
 A worker runs the HTTP check, and the monitor applies the thresholds to decide the new status.
-The check row and the updated site are written in one transaction, so status and history never disagree.
+The check row, the updated site and any incident opened or closed by the transition are written in one transaction, so status and history never disagree.
 Telegram notifications through a transactional outbox arrive in a later stage.
 
 ## Quick start
@@ -88,11 +82,68 @@ curl -s localhost:8080/api/v1/sites | jq
 curl -s 'localhost:8080/api/v1/sites?status=down' | jq
 ```
 
+Get the uptime report for the last 24 hours (`period` is `1h`, `24h`, `7d` or `30d`, or pass `from` and `to` in RFC 3339):
+
+```bash
+curl -s 'localhost:8080/api/v1/sites/1/uptime?period=24h' | jq
+```
+
+See the latest checks and the incident history:
+
+```bash
+curl -s 'localhost:8080/api/v1/sites/1/checks?limit=5' | jq
+```
+
+```bash
+curl -s localhost:8080/api/v1/sites/1/incidents | jq
+```
+
+Pause a site (its status becomes `unknown` and it is not checked until resumed), then resume it:
+
+```bash
+curl -s -X PATCH localhost:8080/api/v1/sites/1 -H 'Content-Type: application/json' -d '{"enabled":false}' | jq
+```
+
+```bash
+curl -s -X PATCH localhost:8080/api/v1/sites/1 -H 'Content-Type: application/json' -d '{"enabled":true}' | jq
+```
+
+Internal addresses are refused with `422` and `errors[0].code = "address_blocked"`:
+
+```bash
+curl -s -X POST localhost:8080/api/v1/sites -H 'Content-Type: application/json' -d '{"url":"http://127.0.0.1/"}' | jq
+```
+
+Delete a site with its checks and incidents (`204`; a second call returns `404`):
+
+```bash
+curl -si -X DELETE localhost:8080/api/v1/sites/1 | head -1
+```
+
 Stop the stack (`docker compose down -v` also deletes the database):
 
 ```bash
 docker compose down
 ```
+
+## API overview
+
+All endpoints are JSON under `/api/v1`; errors are `application/problem+json` with a machine-readable `code`.
+`POST` and `PATCH` require `Content-Type: application/json` and bodies up to 64 KiB.
+Every response carries an `X-Request-ID` header (a valid incoming one is reused).
+The full contract is [SPEC.md §7](SPEC.md#7-rest-api-contract).
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `POST` | `/api/v1/sites` | Create a site (`201`; `409 site_limit_reached` at `MAX_SITES`) |
+| `GET` | `/api/v1/sites` | List sites: `limit`, `cursor`, `status`, `enabled` |
+| `GET` | `/api/v1/sites/{id}` | Get a site with its last check |
+| `PATCH` | `/api/v1/sites/{id}` | Change `name`, `interval_seconds`, `timeout_seconds`, `enabled` (pause/resume); `url` is immutable |
+| `DELETE` | `/api/v1/sites/{id}` | Delete a site with its checks and incidents (`204`) |
+| `GET` | `/api/v1/sites/{id}/checks` | Check history, newest first: `from`, `to` (default last 24 h), `limit`, `cursor` |
+| `GET` | `/api/v1/sites/{id}/incidents` | Incident history, newest first: `open`, `limit`, `cursor` |
+| `GET` | `/api/v1/sites/{id}/uptime` | Uptime report: `period` (`1h`, `24h`, `7d`, `30d`; default `24h`) or `from` + `to` |
+| `GET` | `/healthz` / `/readyz` | Liveness / readiness probes |
 
 ## Configuration
 
@@ -113,6 +164,8 @@ An invalid value stops startup with exit code 2 and a list of every invalid key.
 | `LOG_FORMAT` | `json` | `json` or `text` |
 | `SCHEDULER_TICK` | `1s` | How often due sites are claimed (100ms–10s) |
 | `WORKER_COUNT` | `50` | Concurrent checks (1–500) |
+| `MAX_SITES` | `1000` | Maximum number of sites (1–100000) |
+| `SSRF_ALLOW_PRIVATE` | `false` | Allow registering and checking internal addresses (loopback, private, link-local, …) |
 | `DEFAULT_INTERVAL` | `60s` | Check interval for a site created without one |
 | `MIN_INTERVAL` / `MAX_INTERVAL` | `30s` / `1h` | Allowed range of a site's interval |
 | `DEFAULT_TIMEOUT` / `MAX_TIMEOUT` | `10s` / `30s` | Default and maximum check timeout |
@@ -148,7 +201,7 @@ Test levels:
 
 - **Unit** (`make test`): no external services; time-based loops use `testing/synctest`.
 - **Integration** (`make test-integration`, build tag `integration`): the storage layer and app wiring against a real `postgres:17-alpine` container.
-- **End-to-end** (`make test-e2e`, build tag `e2e`): the full application with a fake target server, covering checks, status transitions, scheduling cadence and graceful shutdown.
+- **End-to-end** (`make test-e2e`, build tag `e2e`): the full application with a fake target server, covering checks, status transitions, incidents, uptime, pausing, the site limit, SSRF blocking, scheduling cadence and graceful shutdown.
 
 The binary also has a small CLI: `upwatch serve` (default), `upwatch migrate up|down|status`, `upwatch healthcheck` (used by the Docker `HEALTHCHECK`) and `upwatch version`.
 
