@@ -1,0 +1,186 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/sergeosn/upwatch/internal/clock"
+)
+
+// DefaultReleaseTimeout bounds the Release calls made when the scheduler stops.
+const DefaultReleaseTimeout = 5 * time.Second
+
+// workerPool is the part of *Pool the scheduler uses (consumer-side interface).
+type workerPool interface {
+	Free() int
+	Submit(Job) bool
+	Close() []Job
+}
+
+// Config configures a Scheduler.
+type Config struct {
+	Source JobSource     // claims and releases due sites
+	Pool   workerPool    // runs the claimed jobs; usually *Pool
+	Tick   time.Duration // SCHEDULER_TICK; must be > 0
+	// Clock supplies the claim time; nil means clock.Real().
+	Clock clock.Clock
+	// Logger receives the scheduler's log lines; it should already carry
+	// component=scheduler (NFR-11). nil discards logs.
+	Logger *slog.Logger
+	// ReleaseTimeout bounds releasing unstarted jobs on stop; 0 means
+	// DefaultReleaseTimeout.
+	ReleaseTimeout time.Duration
+}
+
+// Scheduler claims due sites every tick, up to the number of free workers,
+// and hands them to the worker pool (SPEC §8.2, FR-10).
+type Scheduler struct {
+	src            JobSource
+	pool           workerPool
+	tick           time.Duration
+	clock          clock.Clock
+	logger         *slog.Logger
+	releaseTimeout time.Duration
+}
+
+// New validates cfg and returns a Scheduler.
+func New(cfg Config) (*Scheduler, error) {
+	if cfg.Source == nil {
+		return nil, errors.New("scheduler: needs a job source")
+	}
+	if cfg.Pool == nil {
+		return nil, errors.New("scheduler: needs a worker pool")
+	}
+	if cfg.Tick <= 0 {
+		return nil, fmt.Errorf("scheduler: tick must be positive, got %v", cfg.Tick)
+	}
+	clk := cfg.Clock
+	if clk == nil {
+		clk = clock.Real()
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	rt := cfg.ReleaseTimeout
+	if rt <= 0 {
+		rt = DefaultReleaseTimeout
+	}
+	return &Scheduler{
+		src:            cfg.Source,
+		pool:           cfg.Pool,
+		tick:           cfg.Tick,
+		clock:          clk,
+		logger:         logger,
+		releaseTimeout: rt,
+	}, nil
+}
+
+// Run ticks every Tick until ctx is done. Each tick claims at most Free() due
+// sites and submits them to the pool; with no free worker the tick is skipped
+// (FR-10 AC3). A failed claim is logged once and retried on the next tick
+// (NFR-6).
+//
+// When ctx is done, Run closes the pool's intake and releases the jobs that
+// were claimed but not started, resetting next_check_at to their claim time
+// (FR-33 AC4). It returns the release error, if any, after every group has
+// been attempted.
+func (s *Scheduler) Run(ctx context.Context) error {
+	t := time.NewTicker(s.tick)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return s.stop(ctx)
+		case <-t.C:
+			s.runTick(ctx)
+		}
+	}
+}
+
+// runTick performs one claim-and-submit round.
+func (s *Scheduler) runTick(ctx context.Context) {
+	free := s.pool.Free()
+	if free <= 0 {
+		s.logger.Debug("no free worker, tick skipped")
+		return
+	}
+	jobs, err := s.src.ClaimDue(ctx, s.clock.Now(), free)
+	if err != nil {
+		if ctx.Err() != nil {
+			return // shutting down; not a DB failure
+		}
+		s.logger.Error("claiming due sites failed", "error", err)
+		return
+	}
+	var rejected []Job
+	for _, j := range jobs {
+		if !s.pool.Submit(j) {
+			rejected = append(rejected, j)
+		}
+	}
+	if len(rejected) > 0 {
+		// Cannot happen while the scheduler is the pool's only producer;
+		// handled so a claimed site is never left unchecked for a full interval.
+		s.logger.Error("pool rejected claimed jobs, releasing them", "count", len(rejected))
+		if err := s.release(ctx, rejected); err != nil {
+			s.logger.Error("releasing rejected jobs failed", "error", err)
+		}
+	}
+}
+
+// stop closes the pool's intake and releases the unstarted jobs.
+func (s *Scheduler) stop(ctx context.Context) error {
+	unstarted := s.pool.Close()
+	if len(unstarted) == 0 {
+		return nil
+	}
+	if err := s.release(ctx, unstarted); err != nil {
+		s.logger.Error("releasing unstarted jobs failed", "count", len(unstarted), "error", err)
+		return err
+	}
+	s.logger.Info("released unstarted jobs", "count", len(unstarted))
+	return nil
+}
+
+// release resets next_check_at of jobs to their ClaimedAt, one Release call
+// per distinct ClaimedAt. It runs under a short context detached from ctx's
+// cancellation, so it works while the caller is shutting down.
+func (s *Scheduler) release(ctx context.Context, jobs []Job) error {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.releaseTimeout)
+	defer cancel()
+
+	var errs []error
+	for _, g := range groupByClaimedAt(jobs) {
+		if err := s.src.Release(rctx, g.ids, g.at); err != nil {
+			errs = append(errs, fmt.Errorf("scheduler: release %d sites claimed at %s: %w",
+				len(g.ids), g.at.Format(time.RFC3339Nano), err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+type releaseGroup struct {
+	at  time.Time
+	ids []int64
+}
+
+// groupByClaimedAt groups site ids by claim time, in order of first appearance.
+func groupByClaimedAt(jobs []Job) []releaseGroup {
+	var groups []releaseGroup
+	idx := map[int64]int{} // keyed by instant, so equal times in other zones share a group
+	for _, j := range jobs {
+		key := j.ClaimedAt.UnixNano()
+		i, ok := idx[key]
+		if !ok {
+			i = len(groups)
+			idx[key] = i
+			groups = append(groups, releaseGroup{at: j.ClaimedAt})
+		}
+		groups[i].ids = append(groups[i].ids, j.Target.SiteID)
+	}
+	return groups
+}

@@ -378,8 +378,8 @@ of them before the affected task starts.
   loop continues. When `ctx` is done: `pool.Close()`, then `Release` the unstarted jobs with `at = job.ClaimedAt`
   (grouped by `ClaimedAt`) using a short context detached from the cancelled one (`context.WithoutCancel` + timeout).
 - **Definition of done:**
-  - [ ] `synctest` + fake `JobSource`: claims `limit = free`; no claim when `free = 0` (AC3); claim error → exactly one ERROR log per tick.
-  - [ ] Stop with 3 queued jobs → `Release` called with their ids and `ClaimedAt` (FR-33 AC4).
+  - [x] `synctest` + fake `JobSource`: claims `limit = free`; no claim when `free = 0` (AC3); claim error → exactly one ERROR log per tick.
+  - [x] Stop with 3 queued jobs → `Release` called with their ids and `ClaimedAt` (FR-33 AC4).
 - **Verification:** `go test -race ./internal/scheduler/...`
 - **Commit message:** `feat(scheduler): add tick loop that claims due sites and releases on stop`
 
