@@ -809,8 +809,8 @@ of them before the affected task starts.
   decode each known key with type checks and validate with the same rules as create, including the budget rule
   against the *resulting* interval/timeout (existing site loaded first). Calls `UpdateSite`; `ErrNotFound` → 404.
 - **Definition of done:**
-  - [ ] Tests: `{}` → 200 unchanged; `url` → 422 `immutable`; `{"name":null}` → 422 `null_not_allowed`; budget rule using existing values; 404; invalid id.
-  - [ ] `internal/httpapi` coverage ≥ 85 %.
+  - [x] Tests: `{}` → 200 unchanged; `url` → 422 `immutable`; `{"name":null}` → 422 `null_not_allowed`; budget rule using existing values; 404; invalid id.
+  - [x] `internal/httpapi` coverage ≥ 85 %.
 - **Verification:** `go test -race -cover ./internal/httpapi/...`
 - **Commit message:** `feat(httpapi): add PATCH endpoint with merge semantics`
 

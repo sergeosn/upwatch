@@ -33,11 +33,19 @@ type fakeSites struct {
 	create func(domain.NewSite) (domain.Site, error)
 	get    func(int64) (domain.Site, error)
 	list   func(domain.SiteFilter, domain.Page) ([]domain.Site, error)
+	update func(int64, domain.SiteUpdate) (domain.Site, error)
 
 	mu          sync.Mutex
 	createCalls []createCall
 	listCalls   []listCall
 	getCalls    []int64
+	updateCalls []updateCall
+}
+
+type updateCall struct {
+	id     int64
+	update domain.SiteUpdate
+	now    time.Time
 }
 
 type createCall struct {
@@ -79,6 +87,16 @@ func (f *fakeSites) ListSites(_ context.Context, fl domain.SiteFilter, p domain.
 		return nil, errors.New("unexpected ListSites call")
 	}
 	return f.list(fl, p)
+}
+
+func (f *fakeSites) UpdateSite(_ context.Context, id int64, u domain.SiteUpdate, now time.Time) (domain.Site, error) {
+	f.mu.Lock()
+	f.updateCalls = append(f.updateCalls, updateCall{id: id, update: u, now: now})
+	f.mu.Unlock()
+	if f.update == nil {
+		return domain.Site{}, errors.New("unexpected UpdateSite call")
+	}
+	return f.update(id, u)
 }
 
 // errNoSuchHost is the fake resolver's answer for a host it does not know.

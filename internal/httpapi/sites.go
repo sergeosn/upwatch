@@ -16,9 +16,8 @@ import (
 // domain.ErrNotFound, domain.ErrAlreadyExists and domain.ErrLimitReached,
 // matched with errors.Is.
 //
-// Only the methods Stage 1 handlers call are declared so far; UpdateSite and
-// DeleteSite join with their handlers (T-47, T-48), once domain.SiteUpdate
-// exists (T-45) and the store implements them.
+// Only the methods the registered handlers call are declared so far;
+// DeleteSite joins with its handler (T-40).
 type SiteRepository interface {
 	// CreateSite stores s. maxSites <= 0 means "no limit" (PLAN S-8).
 	CreateSite(ctx context.Context, s domain.NewSite, maxSites int, now time.Time) (domain.Site, error)
@@ -27,6 +26,9 @@ type SiteRepository interface {
 	// ListSites returns up to p.Limit sites with id > p.After.ID, ordered by
 	// id, each with its LastCheck.
 	ListSites(ctx context.Context, f domain.SiteFilter, p domain.Page) ([]domain.Site, error)
+	// UpdateSite applies the non-nil fields of u and returns the resulting
+	// site with its LastCheck; an empty u changes nothing (FR-6, FR-7).
+	UpdateSite(ctx context.Context, id int64, u domain.SiteUpdate, now time.Time) (domain.Site, error)
 }
 
 // sitesPath is the collection path; Location headers point below it.
@@ -42,6 +44,7 @@ func (a *api) siteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+sitesPath, a.createSite)
 	mux.HandleFunc("GET "+sitesPath, a.listSites)
 	mux.HandleFunc("GET "+sitesPath+"/{id}", a.getSite)
+	mux.HandleFunc("PATCH "+sitesPath+"/{id}", a.patchSite)
 }
 
 // createSite handles POST /api/v1/sites (FR-1).

@@ -82,6 +82,10 @@ func (f *fakeStore) ListSites(context.Context, domain.SiteFilter, domain.Page) (
 	return nil, nil
 }
 
+func (f *fakeStore) UpdateSite(context.Context, int64, domain.SiteUpdate, time.Time) (domain.Site, error) {
+	return domain.Site{}, domain.ErrNotFound
+}
+
 func (f *fakeStore) Ping(context.Context) error { return nil }
 func (f *fakeStore) Close()                     { f.closed.Store(true) }
 
