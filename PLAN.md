@@ -158,9 +158,9 @@ of them before the affected task starts.
   `make cover-check` runs the script on every profile present in `coverage/`. CI: the `unit` job uploads its profile as
   an artifact, a new `coverage` job downloads all profiles and runs the gate.
 - **Definition of done:**
-  - [ ] Script exits non-zero when fed a hand-made profile below a threshold (test by running it on a fixture in the PR description, not committed).
-  - [ ] `make cover-check` passes on the current code.
-  - [ ] CI `coverage` job runs after `unit` and is green.
+  - [x] Script exits non-zero when fed a hand-made profile below a threshold (test by running it on a fixture in the PR description, not committed).
+  - [x] `make cover-check` passes on the current code.
+  - [x] CI `coverage` job runs after `unit` and is green.
 - **Verification:** `make cover && make cover-check`; `bash -n scripts/coverage-check.sh`
 - **Commit message:** `ci: add coverage gate script and coverage job`
 
