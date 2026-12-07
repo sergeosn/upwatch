@@ -1073,7 +1073,7 @@ of them before the affected task starts.
   preserved (small `NOTIFY_BACKOFF_BASE` in config). E2E-5: `FLAP_THRESHOLD=4`, `FLAP_WINDOW=20s` (S-1) → messages
   `down`, `up`, `down`, `flapping_start`, then `flapping_end` after 20 s of stability.
 - **Definition of done:**
-  - [ ] All three pass with `-count=3` locally and in CI.
+  - [x] All three pass with `-count=3` locally and in CI.
 - **Verification:** `go test -race -tags e2e -count=3 -run 'E2E2|E2E3|E2E5' ./test/e2e/...`
 - **Commit message:** `test(e2e): cover notification delivery, Telegram outage and flapping`
 

@@ -82,28 +82,39 @@ func e2eConfig() config.Config {
 	cfg.FailureThreshold = 3
 	cfg.RecoveryThreshold = 2
 	cfg.FlapThreshold = 0 // SPEC §13: flapping off except in E2E-5
+	// The dispatcher re-polls an empty outbox at the lowest allowed interval
+	// so delivery adds at most 100 ms to the NFR-18 detection budget.
+	cfg.NotifyPollInterval = 100 * time.Millisecond
 	return cfg
 }
 
 // service is one running instance of the application.
 type service struct {
-	api  *apiClient
-	addr string // host:port the HTTP server is bound to
-	logs *syncBuffer
+	api      *apiClient
+	telegram *fakeTelegram // receives every notification of this instance
+	addr     string        // host:port the HTTP server is bound to
+	logs     *syncBuffer
 	// stop cancels the run context and waits up to stopTimeout for app.Run
 	// to return, then returns its result. Later calls return the same result.
 	stop func() error
 }
 
-// startApp resets the database, runs app.Run in a goroutine with the common
-// e2e configuration (changed by mutate when it is not nil) and opts, waits
-// until the service is started and registers a cleanup that stops it. The
-// service's logs are printed when the test fails.
+// startApp resets the database, starts a fake Telegram server, runs app.Run
+// in a goroutine with the common e2e configuration pointed at that server
+// (changed by mutate when it is not nil) and opts, waits until the service
+// is started and registers a cleanup that stops it. The service's logs are
+// printed when the test fails.
 func startApp(t *testing.T, mutate func(*config.Config), opts ...app.Option) *service {
 	t.Helper()
 	testDB.Reset(t)
 
+	// Started before app.Run so its cleanup (server close) runs after the
+	// service has stopped.
+	tgm := newFakeTelegram(t)
 	cfg := e2eConfig()
+	cfg.TelegramAPIURL = tgm.URL()
+	cfg.TelegramBotToken = fakeTelegramToken
+	cfg.TelegramChatID = fakeTelegramChatID
 	if mutate != nil {
 		mutate(&cfg)
 	}
@@ -139,10 +150,11 @@ func startApp(t *testing.T, mutate func(*config.Config), opts ...app.Option) *se
 	select {
 	case a := <-addrs:
 		return &service{
-			api:  &apiClient{t: t, base: "http://" + a.String()},
-			addr: a.String(),
-			logs: logs,
-			stop: stop,
+			api:      &apiClient{t: t, base: "http://" + a.String()},
+			telegram: tgm,
+			addr:     a.String(),
+			logs:     logs,
+			stop:     stop,
 		}
 	case err := <-errc:
 		errc <- err // let the cleanup see the same result
@@ -198,6 +210,150 @@ func (tg *target) URL() string { return tg.server.URL + "/" }
 
 // SetStatus makes every following request answer with code.
 func (tg *target) SetStatus(code int) { tg.status.Store(int64(code)) }
+
+const (
+	// fakeTelegramToken is the bot token the service is configured with; the
+	// fake answers only on /bot<token>/sendMessage.
+	fakeTelegramToken = "123456:e2e-fake-token" //nolint:gosec // G101: fake token for tests.
+	// fakeTelegramChatID is the chat every message must be addressed to.
+	fakeTelegramChatID = "-1001234567890"
+)
+
+// telegramMessage is one message the fake Telegram accepted.
+type telegramMessage struct {
+	Text string
+	At   time.Time // when the fake accepted it
+}
+
+// fakeTelegram is an httptest Bot API server (SPEC §9.2). It accepts
+// sendMessage requests while its status is 200 and records the messages; any
+// other status answers every request with that code and records nothing.
+// Requests that break the Bot API contract are recorded as protocol errors
+// and fail the test at cleanup.
+type fakeTelegram struct {
+	status atomic.Int64
+	failed atomic.Int64 // requests answered with a status other than 200
+
+	mu       sync.Mutex
+	messages []telegramMessage
+	protoErr []string
+
+	server *httptest.Server
+}
+
+// newFakeTelegram starts a fake Telegram that answers 200 until SetStatus
+// changes it.
+func newFakeTelegram(t *testing.T) *fakeTelegram {
+	t.Helper()
+	f := &fakeTelegram{}
+	f.status.Store(http.StatusOK)
+	f.server = httptest.NewServer(http.HandlerFunc(f.serveHTTP))
+	t.Cleanup(func() {
+		f.server.Close()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for _, e := range f.protoErr {
+			t.Errorf("fake Telegram: %s", e)
+		}
+	})
+	return f
+}
+
+func (f *fakeTelegram) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ChatID             string `json:"chat_id"`
+		Text               string `json:"text"`
+		ParseMode          string `json:"parse_mode"`
+		LinkPreviewOptions struct {
+			IsDisabled bool `json:"is_disabled"`
+		} `json:"link_preview_options"`
+	}
+	wantPath := "/bot" + fakeTelegramToken + "/sendMessage"
+	switch {
+	case r.Method != http.MethodPost || r.URL.Path != wantPath:
+		f.protocolError(w, fmt.Sprintf("request %s %s, want POST %s", r.Method, r.URL.Path, wantPath))
+		return
+	case json.NewDecoder(r.Body).Decode(&req) != nil:
+		f.protocolError(w, "request body is not JSON")
+		return
+	case req.ChatID != fakeTelegramChatID || req.ParseMode != "HTML" || !req.LinkPreviewOptions.IsDisabled || req.Text == "":
+		f.protocolError(w, fmt.Sprintf("request body %+v breaks SPEC §9.2", req))
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if code := int(f.status.Load()); code != http.StatusOK {
+		f.failed.Add(1)
+		w.WriteHeader(code)
+		_, _ = fmt.Fprintf(w, `{"ok":false,"error_code":%d,"description":"fake outage"}`, code)
+		return
+	}
+	f.mu.Lock()
+	f.messages = append(f.messages, telegramMessage{Text: req.Text, At: time.Now()})
+	f.mu.Unlock()
+	_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":1}}`)
+}
+
+// protocolError records msg and answers 400 so the service gives the message up.
+func (f *fakeTelegram) protocolError(w http.ResponseWriter, msg string) {
+	f.mu.Lock()
+	f.protoErr = append(f.protoErr, msg)
+	f.mu.Unlock()
+	http.Error(w, msg, http.StatusBadRequest)
+}
+
+// URL is the TELEGRAM_API_URL of the fake.
+func (f *fakeTelegram) URL() string { return f.server.URL }
+
+// SetStatus makes every following sendMessage answer with code; 200 accepts.
+func (f *fakeTelegram) SetStatus(code int) { f.status.Store(int64(code)) }
+
+// Failed is the number of sendMessage requests answered with a non-200 code.
+func (f *fakeTelegram) Failed() int64 { return f.failed.Load() }
+
+// Messages returns a copy of the accepted messages, in arrival order.
+func (f *fakeTelegram) Messages() []telegramMessage {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]telegramMessage(nil), f.messages...)
+}
+
+// waitMessages waits until at least n messages were accepted and returns them.
+func (f *fakeTelegram) waitMessages(t *testing.T, timeout time.Duration, n int) []telegramMessage {
+	t.Helper()
+	var msgs []telegramMessage
+	waitFor(t, timeout, func() bool {
+		msgs = f.Messages()
+		return len(msgs) >= n
+	})
+	return msgs
+}
+
+// messageKind maps a message to its notification kind by its first line
+// (SPEC §9.3), or returns the first line itself when it matches no kind.
+func messageKind(text string) string {
+	first, _, _ := strings.Cut(text, "\n")
+	for prefix, kind := range map[string]string{
+		"🔴 <b>DOWN</b> · ":     "down",
+		"🟢 <b>UP</b> · ":       "up",
+		"🟠 <b>FLAPPING</b> · ": "flapping_start",
+		"🔵 <b>STABLE</b> · ":   "flapping_end",
+	} {
+		if strings.HasPrefix(first, prefix) {
+			return kind
+		}
+	}
+	return first
+}
+
+// messageKinds returns the kinds of msgs in order.
+func messageKinds(msgs []telegramMessage) []string {
+	kinds := make([]string, len(msgs))
+	for i, m := range msgs {
+		kinds[i] = messageKind(m.Text)
+	}
+	return kinds
+}
 
 // site is the subset of the site object (SPEC §7.4.1) the scenarios read.
 type site struct {
