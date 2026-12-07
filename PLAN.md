@@ -236,8 +236,8 @@ of them before the affected task starts.
   port, drop fragment, empty path → `/`, keep `RawQuery` byte-for-byte; IPv6 literals keep brackets).
   `DefaultName(normalized string) string` returns host plus `:port` if non-default (FR-1 AC2).
 - **Definition of done:**
-  - [ ] Table test contains every row of FR-2 AC3 plus IPv6 literal, uppercase scheme, and `?` with empty query.
-  - [ ] Package statement coverage ≥ 95 %.
+  - [x] Table test contains every row of FR-2 AC3 plus IPv6 literal, uppercase scheme, and `?` with empty query.
+  - [x] Package statement coverage ≥ 95 %.
 - **Verification:** `go test -race -cover ./internal/urlguard/...`
 - **Commit message:** `feat(urlguard): validate and normalize monitored URLs`
 
